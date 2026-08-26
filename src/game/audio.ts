@@ -158,6 +158,64 @@ export class SFX {
     this.noise(0.05, 320, 120, 0.1);
   }
 
+  /* ------- saucer ------- */
+  private humNodes: AudioNode[] = [];
+  private humGain: GainNode | null = null;
+
+  private ensureHum(): void {
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!ctx || !master || this.humGain) return;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    const filt = ctx.createBiquadFilter();
+    filt.type = "lowpass";
+    filt.frequency.value = 420;
+    const o1 = ctx.createOscillator();
+    o1.type = "sawtooth";
+    o1.frequency.value = 46;
+    const o2 = ctx.createOscillator();
+    o2.type = "sine";
+    o2.frequency.value = 92.5;
+    const lfo = ctx.createOscillator();
+    lfo.type = "sine";
+    lfo.frequency.value = 5.2;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 6;
+    lfo.connect(lfoG);
+    lfoG.connect(o1.frequency);
+    o1.connect(filt);
+    o2.connect(filt);
+    filt.connect(g);
+    g.connect(master);
+    o1.start();
+    o2.start();
+    lfo.start();
+    this.humNodes = [o1, o2, lfo];
+    this.humGain = g;
+  }
+
+  /** 0 = silent … 1 = full beam drone. Call every frame. */
+  humLevel(l: number): void {
+    this.ensureHum();
+    const ctx = this.ctx;
+    const g = this.humGain;
+    if (!ctx || !g) return;
+    const target = Math.max(0, Math.min(1, l)) * 0.055;
+    g.gain.setTargetAtTime(target, ctx.currentTime, 0.09);
+  }
+
+  beam(): void {
+    this.tone("sine", 220, 1250, 0.5, 0.22);
+    this.tone("sawtooth", 110, 620, 0.5, 0.08);
+    this.noise(0.4, 400, 2400, 0.1, "bandpass");
+  }
+
+  thud(): void {
+    this.tone("sine", 105, 34, 0.2, 0.7);
+    this.noise(0.12, 500, 90, 0.3);
+  }
+
   /* ------- ambience ------- */
   startAmbient(): void {
     const ctx = this.ctx;

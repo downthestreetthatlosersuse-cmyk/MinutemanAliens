@@ -11,15 +11,11 @@ export interface AABB {
 
 export interface WorldRefs {
   obstacles: AABB[];
-  portals: THREE.Vector3[];
   windmillBlades: THREE.Group;
   ship: THREE.Group;
   lanternMats: THREE.MeshLambertMaterial[];
   shipMats: THREE.MeshBasicMaterial[];
-  portalMats: THREE.MeshBasicMaterial[];
-  vortexTex: THREE.Texture;
   shipGlow: THREE.Mesh;
-  portalShards: THREE.Group[];
 }
 
 export function collideCircle(
@@ -101,11 +97,8 @@ function distSeg(
 /** Build the colonial homestead under siege — flat-shaded, PS2-textured. */
 export function buildWorld(scene: THREE.Scene): WorldRefs {
   const obstacles: AABB[] = [];
-  const portals: THREE.Vector3[] = [];
-  const portalShards: THREE.Group[] = [];
   const lanternMats: THREE.MeshLambertMaterial[] = [];
   const shipMats: THREE.MeshBasicMaterial[] = [];
-  const portalMats: THREE.MeshBasicMaterial[] = [];
 
   scene.background = new THREE.Color(0x08140d);
   scene.fog = new THREE.Fog(0x08140d, 38, 165);
@@ -564,54 +557,21 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     scene.add(t);
   }
 
-  /* ---------- portals ---------- */
-  const shardM = tex(TEX.stone, 0x57675a);
-  const portalAt = (x: number, z: number): void => {
-    const ringMat = makeBasic(0x5dff45, { fog: false });
-    portalMats.push(ringMat);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(4, 0.5, 6, 14), ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(x, 0.35, z);
-    const scorch = new THREE.Mesh(
-      new THREE.CircleGeometry(4.6, 14),
-      makeBasic(0x0a170b)
-    );
+  /* ---------- scorch marks (old landing zones) ---------- */
+  const scorchM = makeBasic(0x0a170b);
+  for (const [sx, sz] of [
+    [-64, -48],
+    [66, -32],
+    [-8, 72],
+    [40, -58],
+    [-58, 52],
+  ]) {
+    const scorch = new THREE.Mesh(new THREE.CircleGeometry(3.2 + Math.random() * 1.6, 12), scorchM);
     scorch.rotation.x = -Math.PI / 2;
-    scorch.position.set(x, 0.05, z);
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(3.6, 16),
-      makeBasic(0xffffff, { map: TEX.vortex, fog: false })
-    );
-    disc.rotation.x = -Math.PI / 2;
-    disc.position.set(x, 0.14, z);
-    const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.6, 3.9, 24, 10, 1, true),
-      makeBasic(0x58e83c, {
-        fog: false,
-        transparent: true,
-        opacity: 0.07,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    pillar.position.set(x, 12, z);
-    scene.add(ring, scorch, disc, pillar);
-    const shardGroup = new THREE.Group();
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + Math.random();
-      const shard = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42 + Math.random() * 0.3, 0), shardM);
-      shard.position.set(Math.cos(a) * 2.6, 1 + i * 0.7, Math.sin(a) * 2.6);
-      shard.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-      shardGroup.add(shard);
-    }
-    shardGroup.position.set(x, 0, z);
-    scene.add(shardGroup);
-    portalShards.push(shardGroup);
-    portals.push(new THREE.Vector3(x, 0, z));
-  };
-  portalAt(-64, -48);
-  portalAt(66, -32);
-  portalAt(-8, 72);
+    scorch.rotation.z = Math.random() * 3;
+    scorch.position.set(sx, 0.05, sz);
+    scene.add(scorch);
+  }
 
   /* ---------- distant hills ---------- */
   const hillM = tex(TEX.foliage, 0x122415);
@@ -751,14 +711,10 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
 
   return {
     obstacles,
-    portals,
     windmillBlades,
     ship,
     lanternMats,
     shipMats,
-    portalMats,
-    vortexTex: TEX.vortex,
     shipGlow,
-    portalShards,
   };
 }

@@ -310,8 +310,8 @@ export default function App() {
                   XENO PURGE &rsquo;76
                 </div>
                 <p className="mt-5 max-w-md text-[14px] leading-relaxed text-parch/85">
-                  The rifts tore open over Lexington Colony at midnight, and the
-                  things that crawled out don&rsquo;t parley. You are the last
+                  The saucers crossed the moon over Lexington Colony at midnight,
+                  and the things they drop don&rsquo;t parley. You are the last
                   minuteman on the green — musket blessed, powder enhanced,
                   bayonet hungry. Hold the homestead until there is nothing left
                   to shoot.
@@ -453,7 +453,7 @@ export default function App() {
               THE GREEN HAS FALLEN
             </div>
             <p className="mt-3 text-[13px] leading-relaxed text-parch/70">
-              Your powder is spent and the rifts keep humming. But every xeno
+              Your powder is spent and the saucers keep circling. But every xeno
               carcass on the green bought the colony another minute — and
               minutes are what minutemen are made of.
             </p>

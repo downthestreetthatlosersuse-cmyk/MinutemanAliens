@@ -12,6 +12,7 @@ export interface EnemyApi {
   damagePlayer: (dmg: number) => void;
   spit: (from: THREE.Vector3, dir: THREE.Vector3) => void;
   screenShake: (a: number) => void;
+  landed: (pos: THREE.Vector3, heavy: boolean) => void;
 }
 
 const tmpV = new THREE.Vector3();
@@ -40,8 +41,11 @@ export class Enemy {
   private baseY = 0;
   private moveAmt = 0;
   spawned = false;
-  private spawnT = 0;
   dead = false;
+  /** beam-drop entry: falls from the saucer until grounded */
+  private airdrop = true;
+  private fallV = 0;
+  private landSquash = 0;
 
   /* animation refs */
   private legsL: THREE.Group[] = [];
@@ -94,8 +98,17 @@ export class Enemy {
       this.baseY = 0;
       this.buildGoliath();
     }
+    /* emerge just under the saucer hatch, inside the tractor beam */
+    this.group.position.y = 6.4 + Math.random() * 1.4;
+    this.group.scale.setScalar(1);
+  }
+
+  /** Skip the beam drop — appear already grounded (title decor). */
+  placeOnGround(): void {
+    this.airdrop = false;
+    this.spawned = true;
     this.group.position.y = 0;
-    this.group.scale.setScalar(0.02);
+    this.group.scale.setScalar(1);
   }
 
   private mat(
@@ -396,12 +409,18 @@ export class Enemy {
   }
 
   update(dt: number, api: EnemyApi): void {
-    /* spawn rise from the portal */
-    if (!this.spawned) {
-      this.spawnT += dt / 0.55;
-      const s = Math.min(1, this.spawnT);
-      this.group.scale.setScalar(Math.max(0.02, s));
-      if (s >= 1) this.spawned = true;
+    /* beam drop: free-fall from the saucer, then thud onto the green */
+    if (this.airdrop) {
+      this.fallV = Math.min(30, this.fallV + 42 * dt);
+      this.group.position.y -= this.fallV * dt;
+      this.group.rotation.y += dt * 5;
+      if (this.group.position.y <= 0) {
+        this.group.position.y = 0;
+        this.airdrop = false;
+        this.spawned = true;
+        this.landSquash = 1;
+        api.landed(this.group.position, this.kind === "goliath");
+      }
       return;
     }
 
@@ -467,8 +486,13 @@ export class Enemy {
     /* animation */
     this.phase += dt * this.speed;
     this.lunge = Math.max(0, this.lunge - dt * 4);
-    const lungeScale = 1 + this.lunge * 0.22;
-    this.group.scale.set(lungeScale, 1 - this.lunge * 0.12, lungeScale);
+    this.landSquash = Math.max(0, this.landSquash - dt * 4.5);
+    const lungeScale = 1 + this.lunge * 0.22 + this.landSquash * 0.3;
+    this.group.scale.set(
+      lungeScale,
+      Math.max(0.35, 1 - this.lunge * 0.12 - this.landSquash * 0.32),
+      lungeScale
+    );
 
     if (this.kind === "ravager") {
       p.y = this.baseY + Math.abs(Math.sin(this.phase * 2.2)) * 0.16;

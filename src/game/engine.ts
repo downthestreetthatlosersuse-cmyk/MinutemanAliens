@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { buildWorld, collideCircle, hitsObstacle, type WorldRefs } from "./world";
 import { WEAPONS, buildViewmodel, type Viewmodel, type WeaponDef } from "./weapons";
 import { Enemy, makeEnemy, type EnemyApi, type EnemyKind } from "./enemies";
+import { DropSaucer, type SaucerApi } from "./saucer";
 import { Particles } from "./particles";
 import { SFX } from "./audio";
 import { snapUniform, makeMat, makeBasic } from "./psx";
@@ -60,11 +61,11 @@ interface Pickup {
 }
 
 const WAVE_SUBS = [
-  "THEY COME FROM THE RIFTS",
+  "DROP SAUCERS INBOUND",
   "HOLD THE LINE, MINUTEMAN",
   "NO QUARTER ON THE GREEN",
   "POWDER, BALL AND GLORY",
-  "THE SKY IS TEARING OPEN",
+  "THEY RAIN FROM THE SKY",
 ];
 
 const tmpV1 = new THREE.Vector3();
@@ -92,6 +93,9 @@ export class Game {
   private enemies: Enemy[] = [];
   private projectiles: Projectile[] = [];
   private pickups: Pickup[] = [];
+  private saucer: DropSaucer;
+  private prevBeam = false;
+  private titleDropT = 1.5;
 
   state: GameState = "title";
 
@@ -119,8 +123,6 @@ export class Game {
   /* waves / score */
   private wave = 0;
   private spawnQueue = 0;
-  private spawnT = 0;
-  private spawnInterval = 1.4;
   private intermission = true;
   private interT = 2.2;
   private score = 0;
@@ -139,7 +141,7 @@ export class Game {
   private keys = new Set<string>();
   private mouseDown = false;
   private raycaster = new THREE.Raycaster();
-  private portalBase: THREE.Color[];
+
 
   private boundKeyDown = (e: KeyboardEvent) => this.onKeyDown(e);
   private boundKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
@@ -175,7 +177,7 @@ export class Game {
 
     this.world = buildWorld(this.scene);
     this.particles = new Particles(this.scene);
-    this.portalBase = this.world.portalMats.map((m) => m.color.clone());
+    this.saucer = new DropSaucer(this.scene);
 
     /* viewmodels + muzzle hardware */
     this.viewmodels = WEAPONS.map((w) => {
@@ -251,6 +253,7 @@ export class Game {
     this.intermission = true;
     this.interT = 2.0;
     this.spawnQueue = 0;
+    this.titleDropT = 0;
     this.shake = 0;
     this.kick = 0;
     this.vel.set(0, 0, 0);
@@ -340,8 +343,7 @@ export class Game {
     ];
     for (const [k, x, z] of spots) {
       const e = makeEnemy(k, new THREE.Vector3(x, 0, z), 1);
-      e.spawned = true;
-      e.group.scale.setScalar(1);
+      e.placeOnGround();
       this.enemies.push(e);
       this.scene.add(e.group);
     }
@@ -733,9 +735,7 @@ export class Game {
   private beginWave(n: number): void {
     this.wave = n;
     this.intermission = false;
-    this.spawnQueue = Math.min(42, 5 + n * 3);
-    this.spawnInterval = Math.max(0.45, 1.5 - n * 0.1);
-    this.spawnT = 1.1;
+    this.spawnQueue = Math.min(48, 6 + n * 4);
     this.hooks.onBanner(`WAVE ${n}`, WAVE_SUBS[(n - 1) % WAVE_SUBS.length]);
     this.sfx.horn();
     for (let i = 0; i < WEAPONS.length; i++) {
@@ -759,32 +759,12 @@ export class Game {
     this.pushHud();
   }
 
-  private spawnOne(): void {
-    const portal =
-      this.world.portals[(Math.random() * this.world.portals.length) | 0];
-    const w = this.wave;
-    let kind: EnemyKind = "ravager";
-    const r = Math.random();
-    if (w >= 3 && r < Math.min(0.3, 0.1 + w * 0.015)) kind = "goliath";
-    else if (w >= 2 && r < 0.45) kind = "spitter";
-    const pos = new THREE.Vector3(
-      portal.x + (Math.random() - 0.5) * 4,
-      0,
-      portal.z + (Math.random() - 0.5) * 4
-    );
-    const e = makeEnemy(kind, pos, w);
+  /** Called by the drop saucer when it beams an alien down. */
+  private deployAlien(kind: EnemyKind, x: number, z: number): void {
+    const e = makeEnemy(kind, new THREE.Vector3(x, 0, z), Math.max(1, this.wave));
     this.enemies.push(e);
     this.scene.add(e.group);
-    this.spawnQueue--;
-    this.particles.burst(pos.clone().setY(1.2), {
-      count: 12,
-      colors: [0x5dff45, 0x7dff3f, 0x2f9e74],
-      speed: 4,
-      size: 0.12,
-      life: 0.5,
-      grav: -2,
-      up: 0.6,
-    });
+    if (this.state === "playing" && this.spawnQueue > 0) this.spawnQueue--;
   }
 
   /* ============================== frame ============================== */
@@ -795,6 +775,7 @@ export class Game {
     this.time += dt;
 
     this.animateWorld(dt);
+    this.updateSaucer(dt);
 
     if (this.state === "playing") this.updatePlaying(dt);
     else if (this.state === "title") this.updateAttract(dt);
@@ -812,12 +793,6 @@ export class Game {
 
   private animateWorld(dt: number): void {
     this.world.windmillBlades.rotation.z += dt * 0.9;
-    this.world.vortexTex.center.set(0.5, 0.5);
-    this.world.vortexTex.rotation += dt * 0.5;
-    for (const sh of this.world.portalShards) {
-      sh.rotation.y += dt * 0.9;
-      sh.position.y = Math.sin(this.time * 1.3) * 0.15;
-    }
     this.world.ship.rotation.y += dt * 0.06;
     this.world.ship.position.y = 62 + Math.sin(this.time * 0.4) * 2.5;
     const gp = 1 + Math.sin(this.time * 5.2) * 0.12;
@@ -826,14 +801,44 @@ export class Game {
       const on = Math.floor(this.time * 2 + i) % 2 === 0;
       this.world.shipMats[i].color.setHex(on ? 0xff4a2a : 0x3a120a);
     }
-    for (let i = 0; i < this.world.portalMats.length; i++) {
-      const f = 0.62 + 0.38 * Math.sin(this.time * 3.1 + i * 2.1);
-      this.world.portalMats[i].color.copy(this.portalBase[i]).multiplyScalar(f);
-    }
     for (let i = 0; i < this.world.lanternMats.length; i++) {
       this.world.lanternMats[i].emissiveIntensity =
         1.05 + Math.sin(this.time * 12.7 + i * 9.3) * 0.22 + (Math.random() - 0.5) * 0.12;
     }
+  }
+
+  private updateSaucer(dt: number): void {
+    if (this.state === "paused") {
+      this.sfx.humLevel(0);
+      return;
+    }
+    this.titleDropT = Math.max(0, this.titleDropT - dt);
+    const sapi: SaucerApi = {
+      time: this.time,
+      playerPos: this.yaw.position,
+      obstacles: this.world.obstacles,
+      wave: this.wave,
+      wantKind: (): EnemyKind | null => {
+        if (this.state === "title") {
+          if (this.titleDropT > 0 || this.enemies.length >= 6) return null;
+          this.titleDropT = 3.4;
+          return "spitter";
+        }
+        if (this.state !== "playing") return null;
+        if (this.intermission || this.spawnQueue <= 0) return null;
+        if (this.enemies.length >= 22) return null;
+        const w = this.wave;
+        const r = Math.random();
+        if (w >= 3 && r < Math.min(0.3, 0.1 + w * 0.015)) return "goliath";
+        if (w >= 2 && r < 0.45) return "spitter";
+        return "ravager";
+      },
+      deploy: (kind, x, z) => this.deployAlien(kind, x, z),
+    };
+    this.saucer.update(dt, sapi);
+    this.sfx.humLevel(this.saucer.beamOn ? 1 : this.saucer.moving ? 0.35 : 0.16);
+    if (this.saucer.beamOn && !this.prevBeam) this.sfx.beam();
+    this.prevBeam = this.saucer.beamOn;
   }
 
   private updateAttract(dt: number): void {
@@ -1003,20 +1008,12 @@ export class Game {
       }
     }
 
-    /* ---- waves ---- */
+    /* ---- waves (the saucer drains the spawn queue on its own schedule) ---- */
     if (this.intermission) {
       this.interT -= dt;
       if (this.interT <= 0) this.beginWave(this.wave + 1);
-    } else {
-      if (this.spawnQueue > 0) {
-        this.spawnT -= dt;
-        if (this.spawnT <= 0 && this.enemies.length < 22) {
-          this.spawnOne();
-          this.spawnT = this.spawnInterval;
-        }
-      } else if (this.enemies.length === 0) {
-        this.waveCleared();
-      }
+    } else if (this.spawnQueue <= 0 && this.enemies.length === 0) {
+      this.waveCleared();
     }
 
     /* ---- shake & hud ---- */
@@ -1041,6 +1038,18 @@ export class Game {
       spit: (from, dir) => this.spawnPlasma(from, dir),
       screenShake: (a) => {
         this.shake = Math.min(1.3, this.shake + a);
+      },
+      landed: (pos, heavy) => {
+        this.particles.burst(pos.clone().setY(0.3), {
+          count: heavy ? 20 : 11,
+          colors: [0x6b6152, 0x4a4436, 0x58e83c],
+          speed: heavy ? 6 : 3.4,
+          size: 0.14,
+          life: 0.5,
+          up: 0.55,
+        });
+        this.sfx.thud();
+        if (heavy) this.shake = Math.min(1.3, this.shake + 0.4);
       },
     };
     for (const e of [...this.enemies]) e.update(dt, api);
