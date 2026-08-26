@@ -676,6 +676,14 @@ export const TEX = {
     }
     ctx.fillStyle = "#0e2415";
     ctx.fillRect(0, h * 0.56, w, h * 0.44);
+    /* valley haze between the far and mid bands — must be painted BEFORE the
+       sky-erase pass so nothing of it leaks into the transparent sky region */
+    const haze = ctx.createLinearGradient(0, h * 0.58, 0, h * 0.72);
+    haze.addColorStop(0, "rgba(22,46,32,0)");
+    haze.addColorStop(0.5, "rgba(22,46,32,0.22)");
+    haze.addColorStop(1, "rgba(22,46,32,0)");
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, h * 0.58, w, h * 0.14);
     /* mid band */
     for (let x = -40; x < w + 40; x += 17 + Math.random() * 13) {
       const ph = 38 + Math.random() * 32;
@@ -715,12 +723,5 @@ export const TEX = {
     mist.addColorStop(1, "rgba(8,20,13,1)");
     ctx.fillStyle = mist;
     ctx.fillRect(0, h * 0.8, w, h * 0.2);
-    /* faint haze band between far and mid for depth */
-    const haze = ctx.createLinearGradient(0, h * 0.5, 0, h * 0.62);
-    haze.addColorStop(0, "rgba(22,46,32,0)");
-    haze.addColorStop(0.5, "rgba(22,46,32,0.28)");
-    haze.addColorStop(1, "rgba(22,46,32,0)");
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, h * 0.5, w, h * 0.12);
   }),
 };
