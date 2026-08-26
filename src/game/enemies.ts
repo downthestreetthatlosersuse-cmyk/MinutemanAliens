@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { makeMat } from "./psx";
 import { collideCircle, type AABB } from "./world";
+import { TEX } from "./textures";
 
 export type EnemyKind = "ravager" | "spitter" | "goliath";
 
@@ -37,9 +38,19 @@ export class Enemy {
   private flash = 0;
   private lunge = 0;
   private baseY = 0;
+  private moveAmt = 0;
   spawned = false;
   private spawnT = 0;
   dead = false;
+
+  /* animation refs */
+  private legsL: THREE.Group[] = [];
+  private legsR: THREE.Group[] = [];
+  private sacMesh: THREE.Mesh | null = null;
+  private jawL: THREE.Mesh | null = null;
+  private jawR: THREE.Mesh | null = null;
+  private armL: THREE.Group | null = null;
+  private armR: THREE.Group | null = null;
 
   constructor(kind: EnemyKind, pos: THREE.Vector3, wave: number) {
     this.kind = kind;
@@ -87,8 +98,12 @@ export class Enemy {
     this.group.scale.setScalar(0.02);
   }
 
-  private mat(hex: number, flashable = true): THREE.MeshLambertMaterial {
-    const m = makeMat(hex);
+  private mat(
+    hex: number,
+    map?: THREE.Texture,
+    flashable = true
+  ): THREE.MeshLambertMaterial {
+    const m = makeMat(hex, map ? { map } : {});
     m.emissive = new THREE.Color(0xffffff);
     m.emissiveIntensity = 0;
     if (flashable) this.flashMats.push(m);
@@ -109,81 +124,269 @@ export class Enemy {
     }
   }
 
+  /* ============ RAVAGER — skittering ripper hound ============ */
   private buildRavager(): void {
-    const bodyM = this.mat(0x4fae35);
+    const bodyM = this.mat(0x57b03a, TEX.chitin);
     const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 0), bodyM);
-    body.scale.set(1, 0.85, 1.15);
+    body.scale.set(1, 0.85, 1.35);
     this.add(body);
+
+    /* armored back plates + spines */
+    const plateM = this.mat(0x3e7d2c, TEX.hidePlate);
+    for (let i = 0; i < 3; i++) {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.62 - i * 0.12, 0.12, 0.4), plateM);
+      plate.position.set(0, 0.42 - i * 0.04, 0.1 - i * 0.32);
+      plate.rotation.x = -0.25;
+      this.add(plate, false);
+    }
+    const spineM = this.mat(0xcfe8a0);
+    for (let i = 0; i < 3; i++) {
+      const spine = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 4), spineM);
+      spine.position.set(0, 0.5, -0.05 - i * 0.3);
+      spine.rotation.x = -0.5;
+      this.add(spine, false);
+    }
+    /* tail spike */
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.55, 5), this.mat(0x2c6a1e, TEX.chitin));
+    tail.position.set(0, 0.12, -0.85);
+    tail.rotation.x = -Math.PI / 2 + 0.4;
+    this.add(tail, false);
+
+    /* head with jaws + eye cluster */
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.4, 0.45), bodyM);
+    head.position.set(0, 0.1, 0.62);
+    this.add(head);
+    const jawM = this.mat(0x24531a, TEX.chitin);
+    const jawGeo = new THREE.ConeGeometry(0.08, 0.4, 4);
+    const jl = new THREE.Mesh(jawGeo, jawM);
+    jl.position.set(0.16, -0.05, 0.78);
+    jl.rotation.x = Math.PI / 2 - 0.5;
+    const jr = new THREE.Mesh(jawGeo, jawM);
+    jr.position.set(-0.16, -0.05, 0.78);
+    jr.rotation.x = Math.PI / 2 - 0.5;
+    this.jawL = jl;
+    this.jawR = jr;
+    this.add(jl, false);
+    this.add(jr, false);
     const eyeM = this.glow(0xff3524);
-    for (const s of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 5, 4), eyeM);
-      eye.position.set(0.2 * s, 0.18, 0.48);
+    for (const [ex, ey, es] of [
+      [-0.16, 0.22, 0.09],
+      [0.16, 0.22, 0.09],
+      [-0.24, 0.1, 0.05],
+      [0.24, 0.1, 0.05],
+    ]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(es, 5, 4), eyeM);
+      eye.position.set(ex, ey, 0.82);
       this.add(eye, false);
     }
-    const legM = this.mat(0x2c6a1e);
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + 0.5;
-      const leg = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.6, 4), legM);
-      leg.position.set(Math.cos(a) * 0.4, -0.55, Math.sin(a) * 0.4);
-      leg.rotation.z = Math.cos(a) * 0.4;
-      this.add(leg, false);
+
+    /* six articulated legs */
+    const legM = this.mat(0x2c6a1e, TEX.chitin, false);
+    const clawM = this.mat(0xcfe8a0, undefined, false);
+    for (let side = 0; side < 2; side++) {
+      const s = side === 0 ? 1 : -1;
+      for (let i = 0; i < 3; i++) {
+        const pivot = new THREE.Group();
+        pivot.position.set(0.32 * s, 0.1, 0.35 - i * 0.38);
+        const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.5, 4), legM);
+        upper.position.set(0.18 * s, -0.12, 0);
+        upper.rotation.z = -0.9 * s;
+        const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.5, 4), legM);
+        lower.position.set(0.42 * s, -0.42, 0);
+        lower.rotation.z = 0.35 * s;
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 4), clawM);
+        claw.position.set(0.44 * s, -0.7, 0.05);
+        claw.rotation.x = 0.5;
+        pivot.add(upper, lower, claw);
+        this.group.add(pivot);
+        (side === 0 ? this.legsL : this.legsR).push(pivot);
+      }
     }
-    const clawM = this.mat(0xcfe8a0);
+    /* scythe claws */
+    const scytheM = this.mat(0xd8f0b0, undefined, false);
     for (const s of [-1, 1]) {
-      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 4), clawM);
-      claw.position.set(0.42 * s, -0.05, 0.42);
-      claw.rotation.x = Math.PI / 2;
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.42, 4), scytheM);
+      claw.position.set(0.3 * s, -0.08, 0.62);
+      claw.rotation.x = Math.PI / 2 - 0.35;
+      claw.rotation.z = 0.4 * s;
       this.add(claw, false);
     }
-    this.group.position.y = 0;
   }
 
+  /* ============ SPITTER — bloated acid mortar ============ */
   private buildSpitter(): void {
-    const bodyM = this.mat(0x2f9e74);
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.65, 7, 5), bodyM);
-    body.scale.set(1, 1.25, 1);
-    this.add(body);
-    const sac = new THREE.Mesh(new THREE.SphereGeometry(0.44, 6, 5), this.glow(0x6effc0));
+    const bodyM = this.mat(0x2f9e74, TEX.chitin);
+    const abdomen = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 6), bodyM);
+    abdomen.scale.set(1, 1.25, 1);
+    this.add(abdomen);
+
+    /* pulsing acid sac */
+    const sac = new THREE.Mesh(new THREE.SphereGeometry(0.44, 7, 5), this.glow(0x6effc0));
     sac.position.y = 0.85;
+    this.sacMesh = sac;
     this.add(sac, false);
+    const sacRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.4, 0.07, 5, 8),
+      this.mat(0x1f6e52, TEX.chitin, false)
+    );
+    sacRing.position.y = 0.85;
+    sacRing.rotation.x = Math.PI / 2;
+    this.add(sacRing, false);
+
+    /* hunched thorax + head */
+    const thorax = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.6), bodyM);
+    thorax.position.set(0, 0.1, 0.5);
+    thorax.rotation.x = 0.4;
+    this.add(thorax);
+    const headM = this.mat(0x27875f, TEX.chitin);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 0.4), headM);
+    head.position.set(0, 0.32, 0.85);
+    this.add(head);
     const eyeM = this.glow(0xff3524);
     for (let i = -1; i <= 1; i++) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 5, 4), eyeM);
-      eye.position.set(0.18 * i, 0.22, 0.6);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(i === 0 ? 0.09 : 0.06, 5, 4), eyeM);
+      eye.position.set(0.14 * i, 0.42, 1.04);
       this.add(eye, false);
     }
-    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.7, 6), this.mat(0x1f6e52));
+    /* dripping maw with teeth */
+    const maw = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.3, 6), makeMat(0x0c1f14));
+    maw.position.set(0, 0.16, 1.06);
+    maw.rotation.x = Math.PI / 2 + 0.3;
+    this.add(maw, false);
+    const toothM = this.mat(0xd8f0b0, undefined, false);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.12, 4), toothM);
+      tooth.position.set(Math.cos(a) * 0.13, 0.1, 1.08 + Math.sin(a) * 0.06);
+      tooth.rotation.x = Math.PI;
+      this.add(tooth, false);
+    }
+    /* back ridge */
+    const ridgeM = this.mat(0x1f6e52, TEX.hidePlate, false);
+    for (let i = 0; i < 3; i++) {
+      const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.3, 4), ridgeM);
+      ridge.position.set(0, 0.35 + i * 0.1, 0.2 - i * 0.28);
+      ridge.rotation.x = -0.4;
+      this.add(ridge, false);
+    }
+    /* four stub legs + skirt */
+    const legM = this.mat(0x1f6e52, TEX.chitin, false);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const leg = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.7, 5), legM);
+      leg.position.set(Math.cos(a) * 0.5, -0.72, Math.sin(a) * 0.5);
+      this.add(leg, false);
+    }
+    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.7, 7), this.mat(0x1f6e52, TEX.chitin, false));
     skirt.position.y = -0.85;
     skirt.rotation.x = Math.PI;
     this.add(skirt, false);
   }
 
+  /* ============ GOLIATH — plated siege brute ============ */
   private buildGoliath(): void {
-    const bodyM = this.mat(0x3c7a33);
+    const bodyM = this.mat(0x3c7a33, TEX.chitin);
+    const plateM = this.mat(0x4a5a40, TEX.hidePlate);
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.3, 1.3), bodyM);
     body.position.y = 1.9;
     this.add(body);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 0.3), this.mat(0x2c5a26));
+
+    /* chest plate + glowing core */
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 0.3), plateM);
     plate.position.set(0, 1.9, 0.62);
     this.add(plate, false);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.75), this.mat(0x356b2d));
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.12), this.glow(0x6eff5a));
+    core.position.set(0, 1.95, 0.8);
+    this.add(core, false);
+    const coreRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.06, 4, 8),
+      this.mat(0x2c3a28, TEX.hidePlate, false)
+    );
+    coreRim.position.set(0, 1.95, 0.82);
+    this.add(coreRim, false);
+
+    /* belly slab */
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 0.5), this.mat(0x57634e, TEX.stone, false));
+    belly.position.set(0, 0.95, 0.42);
+    this.add(belly, false);
+
+    /* head: brow, horns, eye slit */
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.75), this.mat(0x356b2d, TEX.chitin));
     head.position.y = 3.35;
     this.add(head);
-    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.16, 0.1), this.glow(0xff3524));
-    eyes.position.set(0, 3.4, 0.4);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.2, 0.3), plateM);
+    brow.position.set(0, 3.62, 0.3);
+    this.add(brow, false);
+    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.14, 0.1), this.glow(0xff3524));
+    eyes.position.set(0, 3.38, 0.4);
     this.add(eyes, false);
-    const armM = this.mat(0x2c5a26);
+    const hornM = this.mat(0xcfe8a0, undefined, false);
     for (const s of [-1, 1]) {
-      const sh = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.6, 0.9), armM);
-      sh.position.set(1.25 * s, 2.85, 0);
-      this.add(sh, false);
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 2.1, 6), armM);
-      arm.position.set(1.3 * s, 1.7, 0.25);
-      arm.rotation.x = 0.25;
-      this.add(arm, false);
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.2, 0.6), this.mat(0x28512a));
-      leg.position.set(0.5 * s, 0.6, 0);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.6, 5), hornM);
+      horn.position.set(0.52 * s, 3.75, 0.1);
+      horn.rotation.z = -0.6 * s;
+      this.add(horn, false);
+    }
+    /* jaw tusks */
+    for (const s of [-1, 1]) {
+      const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.3, 4), hornM);
+      tusk.position.set(0.32 * s, 3.0, 0.42);
+      tusk.rotation.x = -0.3;
+      this.add(tusk, false);
+    }
+
+    /* shoulders + arms + fists */
+    for (const s of [-1, 1]) {
+      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.52, 6, 5), plateM);
+      pad.scale.set(1, 0.75, 1);
+      pad.position.set(1.25 * s, 2.95, 0);
+      this.add(pad, false);
+      for (let i = 0; i < 3; i++) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.36, 4), hornM);
+        spike.position.set((1.25 + (i - 1) * 0.22) * s, 3.35, (i - 1) * 0.18);
+        this.add(spike, false);
+      }
+      const armG = new THREE.Group();
+      armG.position.set(1.3 * s, 2.75, 0);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 1.2, 6), bodyM);
+      upper.position.y = -0.6;
+      const fore = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.0, 0.42), this.mat(0x2c5a26, TEX.chitin, false));
+      fore.position.set(0, -1.45, 0.18);
+      fore.rotation.x = 0.35;
+      const fist = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.5, 0.6), plateM);
+      fist.position.set(0, -2.05, 0.42);
+      armG.add(upper, fore, fist);
+      for (let i = 0; i < 3; i++) {
+        const knuckle = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 4), hornM);
+        knuckle.position.set((i - 1) * 0.16, -2.1, 0.78);
+        knuckle.rotation.x = Math.PI / 2;
+        armG.add(knuckle);
+      }
+      this.group.add(armG);
+      if (s === 1) this.armR = armG;
+      else this.armL = armG;
+    }
+
+    /* legs + feet + knee plates */
+    for (const s of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.25, 0.65), this.mat(0x28512a, TEX.chitin, false));
+      leg.position.set(0.55 * s, 0.62, 0);
       this.add(leg, false);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.3, 1.0), plateM);
+      foot.position.set(0.55 * s, 0.15, 0.18);
+      this.add(foot, false);
+      const knee = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.2), plateM);
+      knee.position.set(0.55 * s, 1.0, 0.42);
+      this.add(knee, false);
+    }
+    /* back exhaust vents */
+    for (const s of [-1, 1]) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.7, 0.3), plateM);
+      vent.position.set(0.45 * s, 2.6, -0.75);
+      this.add(vent, false);
+      const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.5, 0.06), this.glow(0xff7a2a));
+      ventGlow.position.set(0.45 * s, 2.6, -0.92);
+      this.add(ventGlow, false);
     }
   }
 
@@ -238,6 +441,7 @@ export class Enemy {
     const resolved = collideCircle(p.x, p.z, this.radius, api.obstacles);
     p.x = THREE.MathUtils.clamp(resolved.x, -94, 94);
     p.z = THREE.MathUtils.clamp(resolved.z, -94, 94);
+    this.moveAmt = Math.hypot(mx, mz);
 
     if (dist > 0.5) this.group.rotation.y = Math.atan2(dx, dz);
 
@@ -268,15 +472,32 @@ export class Enemy {
 
     if (this.kind === "ravager") {
       p.y = this.baseY + Math.abs(Math.sin(this.phase * 2.2)) * 0.16;
-      this.group.rotation.x = Math.min(0.5, this.speed * 0.03) * (mx !== 0 || mz !== 0 ? 1 : 0.3);
+      this.group.rotation.x = Math.min(0.5, this.speed * 0.03) * (this.moveAmt > 0 ? 1 : 0.3);
+      const sw = this.moveAmt > 0 ? 1 : 0.25;
+      for (let i = 0; i < this.legsL.length; i++) {
+        this.legsL[i].rotation.x = Math.sin(this.phase * 4 + i * 2.1) * 0.55 * sw;
+        this.legsR[i].rotation.x = Math.sin(this.phase * 4 + i * 2.1 + Math.PI) * 0.55 * sw;
+      }
+      const jaw = 0.2 + this.lunge * 0.9 + (this.atkT < 0.3 ? 0.5 : 0);
+      if (this.jawL) this.jawL.rotation.z = jaw;
+      if (this.jawR) this.jawR.rotation.z = -jaw;
     } else if (this.kind === "spitter") {
       p.y = this.baseY + Math.sin(api.time * 2.2 + this.phase) * 0.28;
       this.group.rotation.z = Math.sin(api.time * 1.7 + this.phase) * 0.1;
       for (const m of this.glowMats)
         m.emissiveIntensity = 0.8 + Math.sin(api.time * 5 + this.phase) * 0.35;
+      if (this.sacMesh) {
+        const pulse = 1 + Math.sin(api.time * 5 + this.phase) * 0.14;
+        this.sacMesh.scale.setScalar(pulse);
+      }
     } else {
       p.y = Math.abs(Math.sin(this.phase * 1.3)) * 0.14;
       this.group.rotation.z = Math.sin(this.phase * 1.3) * 0.05;
+      const sw = this.moveAmt > 0 ? 1 : 0.3;
+      if (this.armL) this.armL.rotation.x = Math.sin(this.phase * 1.6) * 0.3 * sw - this.lunge * 0.9;
+      if (this.armR) this.armR.rotation.x = Math.sin(this.phase * 1.6 + Math.PI) * 0.3 * sw - this.lunge * 0.9;
+      for (const m of this.glowMats)
+        m.emissiveIntensity = 0.9 + Math.sin(api.time * 4 + this.phase) * 0.3;
     }
 
     /* hit flash decay */

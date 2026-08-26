@@ -4,7 +4,8 @@ import { WEAPONS, buildViewmodel, type Viewmodel, type WeaponDef } from "./weapo
 import { Enemy, makeEnemy, type EnemyApi, type EnemyKind } from "./enemies";
 import { Particles } from "./particles";
 import { SFX } from "./audio";
-import { snapUniform } from "./psx";
+import { snapUniform, makeMat, makeBasic } from "./psx";
+import { TEX } from "./textures";
 
 export type GameState = "title" | "playing" | "paused" | "gameover";
 
@@ -184,8 +185,8 @@ export class Game {
     });
     this.setViewmodelVisible();
 
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xffd9a0,
+    const flashMat = makeBasic(0xffd9a0, {
+      map: TEX.glowRadial,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
@@ -193,7 +194,7 @@ export class Game {
       fog: false,
       side: THREE.DoubleSide,
     });
-    const fp1 = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), flashMat);
+    const fp1 = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), flashMat);
     const fp2 = fp1.clone();
     fp2.rotation.y = Math.PI / 2;
     this.flashGroup.add(fp1, fp2);
@@ -524,8 +525,14 @@ export class Game {
     this.camera.getWorldDirection(tmpV2);
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.18, 6, 5),
-      new THREE.MeshBasicMaterial({ color: 0xffc26a, fog: false })
+      makeMat(0x3a352c, { map: TEX.steel })
     );
+    const fuse = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 5, 4),
+      makeBasic(0xffc26a, { fog: false })
+    );
+    fuse.position.y = 0.17;
+    mesh.add(fuse);
     mesh.position.copy(tmpV1);
     this.scene.add(mesh);
     this.projectiles.push({
@@ -542,14 +549,18 @@ export class Game {
     if (this.state !== "playing") return;
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.24, 6, 5),
-      new THREE.MeshBasicMaterial({
-        color: 0x46ffb0,
+      makeBasic(0x46ffb0, {
         fog: false,
         blending: THREE.AdditiveBlending,
         transparent: true,
         opacity: 0.95,
       })
     );
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 5, 4),
+      makeBasic(0xd8ffe8, { fog: false })
+    );
+    mesh.add(core);
     mesh.position.copy(from);
     this.scene.add(mesh);
     const aim = dir.clone();
@@ -675,23 +686,27 @@ export class Game {
     if (kind === "health") {
       const flask = new THREE.Mesh(
         new THREE.CylinderGeometry(0.2, 0.26, 0.5, 6),
-        new THREE.MeshLambertMaterial({ color: 0xd03030, flatShading: true })
+        makeMat(0xd03030)
+      );
+      const label = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.235, 0.255, 0.2, 6),
+        makeMat(0xe8d9a8, { map: TEX.paper ? TEX.paper : TEX.hay })
       );
       const cork = new THREE.Mesh(
         new THREE.CylinderGeometry(0.09, 0.09, 0.12, 5),
-        new THREE.MeshLambertMaterial({ color: 0x8a6a2e, flatShading: true })
+        makeMat(0x8a6a2e, { map: TEX.woodGrain })
       );
       cork.position.y = 0.3;
-      group.add(flask, cork);
+      group.add(flask, label, cork);
     } else {
       const keg = new THREE.Mesh(
         new THREE.CylinderGeometry(0.28, 0.28, 0.44, 7),
-        new THREE.MeshLambertMaterial({ color: 0x6b4426, flatShading: true })
+        makeMat(0x96734a, { map: TEX.staves })
       );
       keg.rotation.z = Math.PI / 2;
       const band = new THREE.Mesh(
         new THREE.CylinderGeometry(0.3, 0.3, 0.1, 7),
-        new THREE.MeshLambertMaterial({ color: 0xc9a24b, flatShading: true })
+        makeMat(0xc9a24b, { map: TEX.brassMetal })
       );
       band.rotation.z = Math.PI / 2;
       group.add(keg, band);
@@ -797,8 +812,16 @@ export class Game {
 
   private animateWorld(dt: number): void {
     this.world.windmillBlades.rotation.z += dt * 0.9;
+    this.world.vortexTex.center.set(0.5, 0.5);
+    this.world.vortexTex.rotation += dt * 0.5;
+    for (const sh of this.world.portalShards) {
+      sh.rotation.y += dt * 0.9;
+      sh.position.y = Math.sin(this.time * 1.3) * 0.15;
+    }
     this.world.ship.rotation.y += dt * 0.06;
     this.world.ship.position.y = 62 + Math.sin(this.time * 0.4) * 2.5;
+    const gp = 1 + Math.sin(this.time * 5.2) * 0.12;
+    this.world.shipGlow.scale.set(gp, 1, gp);
     for (let i = 0; i < this.world.shipMats.length; i++) {
       const on = Math.floor(this.time * 2 + i) % 2 === 0;
       this.world.shipMats[i].color.setHex(on ? 0xff4a2a : 0x3a120a);
