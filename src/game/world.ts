@@ -24,6 +24,11 @@ export interface WorldRefs {
   torchLights: THREE.PointLight[];
   pondMat: THREE.MeshBasicMaterial;
   smokeSpots: THREE.Vector3[];
+  clouds: { sprite: THREE.Sprite; ang: number; radius: number; speed: number; baseY: number }[];
+  scouts: { mesh: THREE.Group; ang: number; radius: number; h: number; speed: number; tip: THREE.MeshBasicMaterial }[];
+  bats: { group: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh; ang: number; radius: number; h: number; speed: number; flap: number }[];
+  fireflies: THREE.Sprite[];
+  starsTwinkle: THREE.PointsMaterial;
 }
 
 export function collideCircle(
@@ -107,6 +112,10 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
   const obstacles: AABB[] = [];
   const lanternMats: THREE.MeshLambertMaterial[] = [];
   const shipMats: THREE.MeshBasicMaterial[] = [];
+  const clouds: WorldRefs["clouds"] = [];
+  const scouts: WorldRefs["scouts"] = [];
+  const bats: WorldRefs["bats"] = [];
+  const fireflies: THREE.Sprite[] = [];
 
   scene.background = new THREE.Color(0x08140d);
   scene.fog = new THREE.Fog(0x08140d, 38, 165);
@@ -798,6 +807,164 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
       })
     )
   );
+  /* brighter twinkle layer */
+  const starPos2: number[] = [];
+  for (let i = 0; i < 90; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const e = Math.random() * Math.PI * 0.42 + 0.1;
+    const r = 252;
+    starPos2.push(
+      Math.cos(a) * Math.cos(e) * r,
+      Math.sin(e) * r,
+      Math.sin(a) * Math.cos(e) * r
+    );
+  }
+  const starGeo2 = new THREE.BufferGeometry();
+  starGeo2.setAttribute("position", new THREE.Float32BufferAttribute(starPos2, 3));
+  const starsTwinkle = new THREE.PointsMaterial({
+    color: 0xeaffec,
+    size: 2.6,
+    sizeAttenuation: false,
+    fog: false,
+  });
+  scene.add(new THREE.Points(starGeo2, starsTwinkle));
+
+  /* ---------- drifting cloud banks ---------- */
+  for (let i = 0; i < 9; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: TEX.cloudPuff,
+      color: 0x16281d,
+      transparent: true,
+      opacity: 0.55 - Math.random() * 0.15,
+      depthWrite: false,
+      fog: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    const ang = Math.random() * Math.PI * 2;
+    const radius = 150 + Math.random() * 60;
+    const baseY = 42 + Math.random() * 46;
+    sp.position.set(Math.cos(ang) * radius, baseY, Math.sin(ang) * radius);
+    sp.scale.set(58 + Math.random() * 44, 16 + Math.random() * 12, 1);
+    scene.add(sp);
+    clouds.push({ sprite: sp, ang, radius, speed: 0.006 + Math.random() * 0.01, baseY });
+  }
+
+  /* ---------- alien scout drones crossing the far sky ---------- */
+  for (let i = 0; i < 3; i++) {
+    const g = new THREE.Group();
+    const hull = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.5, 0),
+      makeBasic(0x1c2620, { fog: false })
+    );
+    hull.scale.set(1.5, 0.45, 1.5);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.6, 6, 5),
+      makeBasic(0x2c3a30, { fog: false })
+    );
+    dome.position.y = 0.55;
+    const tipM = makeBasic(0xff4a2a, { fog: false });
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.4), tipM);
+    tip.position.y = 1.15;
+    const eng = new THREE.Mesh(
+      new THREE.ConeGeometry(0.4, 1.4, 5),
+      makeBasic(0x46ff8a, {
+        fog: false,
+        transparent: true,
+        opacity: 0.5,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    eng.rotation.x = Math.PI / 2;
+    eng.position.z = -2.4;
+    g.add(hull, dome, tip, eng);
+    scene.add(g);
+    scouts.push({
+      mesh: g,
+      ang: (i / 3) * Math.PI * 2,
+      radius: 122 + i * 13,
+      h: 46 + i * 11,
+      speed: 0.07 + i * 0.03,
+      tip: tipM,
+    });
+  }
+
+  /* ---------- bats circling the moon ---------- */
+  for (let i = 0; i < 5; i++) {
+    const g = new THREE.Group();
+    const wingM = new THREE.MeshBasicMaterial({
+      color: 0x070d08,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.5, 4), wingM);
+    body.rotation.x = Math.PI / 2;
+    const wingGeo = new THREE.PlaneGeometry(0.9, 0.3);
+    wingGeo.translate(0.45, 0, 0);
+    const wingL = new THREE.Mesh(wingGeo, wingM);
+    const wingR = new THREE.Mesh(wingGeo, wingM);
+    wingR.scale.x = -1;
+    g.add(body, wingL, wingR);
+    scene.add(g);
+    bats.push({
+      group: g,
+      wingL,
+      wingR,
+      ang: Math.random() * Math.PI * 2,
+      radius: 16 + Math.random() * 26,
+      h: 34 + Math.random() * 22,
+      speed: 0.35 + Math.random() * 0.4,
+      flap: Math.random() * 6,
+    });
+  }
+
+  /* ---------- third aurora ribbon, low over the far ridge ---------- */
+  const aurora3 = new THREE.Mesh(new THREE.PlaneGeometry(280, 46), auroraMat);
+  aurora3.rotation.y = -Math.PI + 0.5;
+  aurora3.position.set(150, 58, 130);
+  scene.add(aurora3);
+
+  /* ---------- low ground fog ---------- */
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: TEX.glowRadial,
+      color: 0x3f6650,
+      transparent: true,
+      opacity: 0.1,
+      depthWrite: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    const a = Math.random() * Math.PI * 2;
+    const r = 40 + Math.random() * 50;
+    sp.position.set(Math.cos(a) * r, 1.1, Math.sin(a) * r);
+    sp.scale.set(34 + Math.random() * 18, 7, 1);
+    scene.add(sp);
+    fogBanks.push({ sprite: sp, speed: 0.25 + Math.random() * 0.3 });
+  }
+
+  /* ---------- fireflies over the green ---------- */
+  for (let i = 0; i < 22; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: TEX.glowRadial,
+      color: 0xc8e86a,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const f = new THREE.Sprite(mat);
+    const a = Math.random() * Math.PI * 2;
+    const r = 6 + Math.random() * 42;
+    const bx = Math.cos(a) * r;
+    const bz = Math.sin(a) * r;
+    const by = 0.4 + Math.random() * 1.6;
+    f.position.set(bx, by, bz);
+    f.scale.setScalar(0.24 + Math.random() * 0.16);
+    f.userData.baseX = bx;
+    f.userData.baseY = by;
+    scene.add(f);
+    fireflies.push(f);
+  }
 
   /* ---------- flagpole on the green ---------- */
   {

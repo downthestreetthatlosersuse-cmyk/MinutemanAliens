@@ -560,6 +560,24 @@ export const TEX = {
     }
   }),
 
+  /* soft cloud puff cluster for drifting sky banks */
+  cloudPuff: makeTex(128, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    for (let i = 0; i < 7; i++) {
+      const cx = s * (0.25 + Math.random() * 0.5);
+      const cy = s * (0.35 + Math.random() * 0.3);
+      const r = s * (0.14 + Math.random() * 0.16);
+      const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
+      g.addColorStop(0, "rgba(255,255,255,0.85)");
+      g.addColorStop(0.6, "rgba(255,255,255,0.35)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, 7);
+      ctx.fill();
+    }
+  }, false),
+
   tavernSign: makeTex(128, (ctx, s) => {
     grayscaleBase(ctx, s, "#5a422a");
     for (let y = 0; y < s; y += 14) {
