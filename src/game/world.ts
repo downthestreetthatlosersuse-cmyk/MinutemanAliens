@@ -16,6 +16,14 @@ export interface WorldRefs {
   lanternMats: THREE.MeshLambertMaterial[];
   shipMats: THREE.MeshBasicMaterial[];
   shipGlow: THREE.Mesh;
+  wheat: THREE.Group[];
+  auroraMat: THREE.MeshBasicMaterial;
+  fogBanks: { sprite: THREE.Sprite; speed: number }[];
+  wisps: THREE.Sprite[];
+  torchMats: THREE.MeshLambertMaterial[];
+  torchLights: THREE.PointLight[];
+  pondMat: THREE.MeshBasicMaterial;
+  smokeSpots: THREE.Vector3[];
 }
 
 export function collideCircle(
@@ -149,6 +157,113 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
   scene.add(
     new THREE.Mesh(geo, makeMat(0xffffff, { vertexColors: true, map: TEX.grass }))
   );
+
+  /* ---------- sky dome ---------- */
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(248, 16, 12),
+    new THREE.MeshBasicMaterial({
+      map: TEX.skyGradient,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    })
+  );
+  scene.add(sky);
+
+  /* ---------- alien aurora ribbons ---------- */
+  const auroraMat = new THREE.MeshBasicMaterial({
+    map: TEX.aurora,
+    fog: false,
+    transparent: true,
+    opacity: 0.5,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const aurora1 = new THREE.Mesh(new THREE.PlaneGeometry(360, 74), auroraMat);
+  aurora1.position.set(0, 98, -196);
+  scene.add(aurora1);
+  const aurora2 = new THREE.Mesh(new THREE.PlaneGeometry(300, 62), auroraMat);
+  aurora2.rotation.y = Math.PI / 2.4;
+  aurora2.position.set(-180, 88, 50);
+  scene.add(aurora2);
+
+  /* ---------- drifting fog banks ---------- */
+  const fogBanks: { sprite: THREE.Sprite; speed: number }[] = [];
+  for (let i = 0; i < 6; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: TEX.glowRadial,
+      color: 0x33523f,
+      transparent: true,
+      opacity: 0.13,
+      depthWrite: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    const a = (i / 6) * Math.PI * 2 + Math.random();
+    const r = 86 + Math.random() * 28;
+    sp.position.set(Math.cos(a) * r, 2.5 + Math.random() * 4.5, Math.sin(a) * r);
+    sp.scale.set(44 + Math.random() * 28, 13 + Math.random() * 9, 1);
+    scene.add(sp);
+    fogBanks.push({ sprite: sp, speed: 0.5 + Math.random() * 0.9 });
+  }
+
+  /* ---------- horizon tree-line + nearer ridge ---------- */
+  const lineM = makeMat(0x0d2413);
+  const lineM2 = makeMat(0x0a1c0e);
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2 + Math.random() * 0.12;
+    const r = 118 + Math.random() * 16;
+    const h = 9 + Math.random() * 11;
+    const t = new THREE.Mesh(
+      new THREE.ConeGeometry(3 + Math.random() * 2.6, h, 5),
+      Math.random() < 0.5 ? lineM : lineM2
+    );
+    t.position.set(Math.cos(a) * r, h / 2 - 0.5, Math.sin(a) * r);
+    scene.add(t);
+  }
+  const ridgeM = makeMat(0x0f2a16);
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2 + 0.22;
+    const r = 100 + Math.random() * 12;
+    const hill = new THREE.Mesh(
+      new THREE.ConeGeometry(18 + Math.random() * 14, 8 + Math.random() * 7, 6),
+      ridgeM
+    );
+    hill.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    scene.add(hill);
+  }
+
+  /* ---------- burning farmhouse (out of reach) ---------- */
+  const smokeSpots: THREE.Vector3[] = [];
+  const torchLights: THREE.PointLight[] = [];
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(7, 4, 5.4), makeMat(0x241a10, { map: TEX.logs }));
+    body.position.y = 2;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(6.4, 2.6, 4), makeMat(0x17110a, { map: TEX.roof }));
+    roof.position.y = 5.2;
+    roof.rotation.y = Math.PI / 4;
+    const winM = makeMat(0xff6a24, {
+      map: TEX.windowGlow,
+      emissive: 0xff4a10,
+      emissiveIntensity: 1.6,
+    });
+    lanternMats.push(winM);
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), winM);
+    win.position.set(-1.6, 2.2, 2.72);
+    const win2 = win.clone();
+    win2.position.x = 1.2;
+    const doorM = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.3), makeBasic(0x0a0705));
+    doorM.position.set(-0.2, 1.15, 2.73);
+    const burnLight = new THREE.PointLight(0xff6a24, 30, 34, 2);
+    burnLight.position.set(0, 4.5, 0);
+    torchLights.push(burnLight);
+    g.add(body, roof, win, win2, doorM, burnLight);
+    g.position.set(-98, 0, 54);
+    g.rotation.y = 0.8;
+    scene.add(g);
+    smokeSpots.push(new THREE.Vector3(-98, 6.5, 54));
+  }
 
   /* ---------- houses ---------- */
   const windowMat = (): THREE.MeshLambertMaterial => {
@@ -703,6 +818,470 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     addObs(2, -8, 0.2, 0.2);
   }
 
+  /* ---------- wheat field (three sway groups) ---------- */
+  const wheat: THREE.Group[] = [];
+  {
+    const cx = 40;
+    const cz = -14;
+    const W = 15;
+    const D = 11;
+    const bed = new THREE.Mesh(
+      new THREE.BoxGeometry(W + 1.5, 0.14, D + 1.5),
+      makeMat(0x4a4026, { map: TEX.grass })
+    );
+    bed.position.set(cx, 0.07, cz);
+    scene.add(bed);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    const stalkCols = [0x9a8a3e, 0xb09a4a, 0x8a7a34, 0xc0aa55];
+    for (let gI = 0; gI < 3; gI++) {
+      const grp = new THREE.Group();
+      grp.position.set(cx, 0, cz);
+      const n = 165;
+      const im = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.09, 1.3, 0.09),
+        makeMat(0xffffff),
+        n
+      );
+      for (let i = 0; i < n; i++) {
+        dummy.position.set(
+          -W / 2 + Math.random() * W,
+          0.62,
+          -D / 2 + Math.random() * D
+        );
+        dummy.rotation.set(
+          (Math.random() - 0.5) * 0.16,
+          Math.random() * 3,
+          (Math.random() - 0.5) * 0.16
+        );
+        dummy.scale.setScalar(0.8 + Math.random() * 0.5);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+        col.setHex(stalkCols[(Math.random() * stalkCols.length) | 0]);
+        im.setColorAt(i, col);
+      }
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.frustumCulled = false;
+      grp.add(im);
+      scene.add(grp);
+      wheat.push(grp);
+    }
+    /* scarecrow */
+    const sc = new THREE.Group();
+    const poleM = tex(TEX.bark, 0x6e5233);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 3.3, 5), poleM);
+    pole.position.y = 1.65;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.09, 0.09), poleM);
+    arm.position.y = 2.55;
+    const shirt = new THREE.Mesh(
+      new THREE.BoxGeometry(0.85, 1, 0.5),
+      makeMat(0x7a4a3a, { map: TEX.planks })
+    );
+    shirt.position.y = 2.15;
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 6, 5),
+      makeMat(0xc0a860, { map: TEX.hay })
+    );
+    head.position.y = 3.05;
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 7), makeMat(0x4a3a20, { map: TEX.hay }));
+    brim.position.y = 3.28;
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.5, 6), makeMat(0x4a3a20, { map: TEX.hay }));
+    crown.position.y = 3.5;
+    sc.add(pole, arm, shirt, head, brim, crown);
+    sc.position.set(cx, 0, cz);
+    sc.rotation.y = -2.3;
+    scene.add(sc);
+    addObs(cx, cz, 0.35, 0.35);
+  }
+
+  /* ---------- pumpkin patch ---------- */
+  {
+    const bed = new THREE.Mesh(
+      new THREE.CircleGeometry(6.2, 12),
+      makeMat(0x33291a, { map: TEX.grass })
+    );
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.set(-42, 0.04, -6);
+    scene.add(bed);
+    const pM = makeMat(0xc96a1e);
+    const pM2 = makeMat(0xb25a18);
+    const stemM = makeMat(0x4a6a2a);
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * 5;
+      const x = -42 + Math.cos(a) * r;
+      const z = -6 + Math.sin(a) * r * 0.7;
+      const s = 0.28 + Math.random() * 0.26;
+      const p = new THREE.Mesh(
+        new THREE.SphereGeometry(s, 7, 5),
+        Math.random() < 0.5 ? pM : pM2
+      );
+      p.scale.y = 0.72;
+      p.position.set(x, s * 0.68, z);
+      p.rotation.y = Math.random() * 3;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 4), stemM);
+      stem.position.set(x, s * 1.42, z);
+      scene.add(p, stem);
+    }
+  }
+
+  /* ---------- garden rows ---------- */
+  {
+    const soilM = makeMat(0x33291a, { map: TEX.grass });
+    const cropM = makeMat(0x3a7a34);
+    const cropM2 = makeMat(0x2c6a2e);
+    for (let r = 0; r < 3; r++) {
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(5, 0.3, 1.3), soilM);
+      bed.position.set(-46, 0.15, 15 + r * 2.2);
+      scene.add(bed);
+      for (let i = 0; i < 7; i++) {
+        const cr = new THREE.Mesh(
+          new THREE.ConeGeometry(0.15, 0.42, 4),
+          Math.random() < 0.5 ? cropM : cropM2
+        );
+        cr.position.set(-48 + i * 0.72, 0.52, 15 + r * 2.2 + (Math.random() - 0.5) * 0.3);
+        scene.add(cr);
+      }
+    }
+  }
+
+  /* ---------- haystacks by the barn ---------- */
+  {
+    const hayM = makeMat(0xc0a860, { map: TEX.hay });
+    for (const [hx, hz, hs] of [
+      [43, 21, 1.2],
+      [45.5, 25, 1],
+      [40, 26.5, 0.9],
+    ]) {
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.05 * hs, 1.3 * hs, 1.7 * hs, 7), hayM);
+      stack.position.set(hx, 0.85 * hs, hz);
+      const top = new THREE.Mesh(new THREE.ConeGeometry(1.25 * hs, 1.1 * hs, 7), hayM);
+      top.position.set(hx, 2.05 * hs, hz);
+      scene.add(stack, top);
+      addObs(hx, hz, 1.15 * hs, 1.15 * hs);
+    }
+  }
+
+  /* ---------- farm cart ---------- */
+  {
+    const g = new THREE.Group();
+    const woodM = tex(TEX.planks, 0x8a6a42);
+    const darkWood = tex(TEX.woodGrain, 0x5d4527);
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.16, 1.5), woodM);
+    bed.position.y = 0.72;
+    g.add(bed);
+    for (const sz of [-1, 1]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.42, 0.09), woodM);
+      side.position.set(0, 1.0, 0.72 * sz);
+      g.add(side);
+    }
+    for (const sx of [-1, 1]) {
+      const end = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 1.5), woodM);
+      end.position.set(1.38 * sx, 1.0, 0);
+      g.add(end);
+    }
+    for (const [wx, wz] of [
+      [-0.9, -0.86],
+      [-0.9, 0.86],
+      [0.9, -0.86],
+      [0.9, 0.86],
+    ]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.1, 8), darkWood);
+      wheel.rotation.x = Math.PI / 2;
+      wheel.position.set(wx, 0.44, wz);
+      const hub = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.16), darkWood);
+      hub.position.set(wx, 0.44, wz);
+      g.add(wheel, hub);
+    }
+    for (const hz of [-0.3, 0.3]) {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.08), darkWood);
+      handle.position.set(-2.1, 0.68, hz);
+      handle.rotation.z = 0.12;
+      g.add(handle);
+    }
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), makeMat(0xc9b489, { map: TEX.crate }));
+    cargo.position.set(0.5, 1.2, 0.1);
+    cargo.rotation.y = 0.4;
+    const pump = new THREE.Mesh(new THREE.SphereGeometry(0.34, 7, 5), makeMat(0xc96a1e));
+    pump.scale.y = 0.72;
+    pump.position.set(-0.55, 1.05, -0.2);
+    g.add(cargo, pump);
+    g.position.set(24, 0, 14);
+    g.rotation.y = 0.5;
+    scene.add(g);
+    addObs(24, 14, 1.5, 1.1);
+  }
+
+  /* ---------- stone walls ---------- */
+  {
+    const wallM = tex(TEX.stone, 0x8d8a7c);
+    const stoneWall = (x: number, z: number, len: number, rotY: number): void => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(len, 0.72, 0.55), wallM);
+      body.position.y = 0.36;
+      const capM = tex(TEX.stone, 0xa09c8c);
+      for (let i = 0; i < Math.round(len / 0.9); i++) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.6), capM);
+        cap.position.set(-len / 2 + 0.45 + i * 0.9 + (Math.random() - 0.5) * 0.1, 0.78, 0);
+        cap.rotation.y = (Math.random() - 0.5) * 0.3;
+        g.add(cap);
+      }
+      g.add(body);
+      g.position.set(x, 0, z);
+      g.rotation.y = rotY;
+      scene.add(g);
+      const hw = rotY === 0 ? len / 2 : 0.35;
+      const hd = rotY === 0 ? 0.35 : len / 2;
+      obstacles.push({ minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd });
+    };
+    stoneWall(14, -26, 7, 0);
+    stoneWall(-22, -12, 8, Math.PI / 2);
+    stoneWall(47, 6, 6, 0);
+  }
+
+  /* ---------- graveyard with wisps ---------- */
+  const wisps: THREE.Sprite[] = [];
+  {
+    const gM = tex(TEX.stone, 0x9a968a);
+    const stones: [number, number, number, boolean][] = [
+      [55, 13, 0.08, false],
+      [57.5, 15, -0.12, false],
+      [60, 13.5, 0.05, false],
+      [56, 17.5, -0.06, false],
+      [59, 18.5, 0.1, false],
+      [61.5, 16, -0.04, true],
+      [53.8, 15.6, 0.15, false],
+    ];
+    for (const [gx, gz, tilt, isCross] of stones) {
+      const g = new THREE.Group();
+      if (isCross) {
+        const v = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.5, 0.14), gM);
+        v.position.y = 0.75;
+        const h = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.18, 0.14), gM);
+        h.position.y = 1.1;
+        g.add(v, h);
+      } else {
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.92, 0.14), gM);
+        slab.position.y = 0.46;
+        const capB = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.14, 0.14), gM);
+        capB.position.y = 0.95;
+        g.add(slab, capB);
+      }
+      g.position.set(gx, 0, gz);
+      g.rotation.z = tilt;
+      g.rotation.y = Math.random() * 0.7 - 0.35;
+      scene.add(g);
+    }
+    /* dead tree */
+    const dead = new THREE.Group();
+    const barkM = tex(TEX.bark, 0x4e4033);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 3.6, 5), barkM);
+    trunk.position.y = 1.8;
+    dead.add(trunk);
+    for (const [ba, bl, by] of [
+      [0.6, 1.5, 2.6],
+      [2.4, 1.3, 3.0],
+      [4.4, 1.7, 2.2],
+      [5.4, 1.1, 3.3],
+    ]) {
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.1, bl, 4), barkM);
+      branch.position.set(Math.cos(ba) * bl * 0.35, by, Math.sin(ba) * bl * 0.35);
+      branch.rotation.z = Math.cos(ba) * 1.0;
+      branch.rotation.x = -Math.sin(ba) * 1.0;
+      dead.add(branch);
+    }
+    dead.position.set(63.5, 0, 19);
+    scene.add(dead);
+    addObs(63.5, 19, 0.4, 0.4);
+    /* wisps */
+    for (const [wx2, wy2, wz2] of [
+      [56, 1.2, 16],
+      [60.5, 1.5, 13.8],
+    ]) {
+      const mat = new THREE.SpriteMaterial({
+        map: TEX.glowRadial,
+        color: 0x9fe8b0,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(wx2, wy2, wz2);
+      sp.scale.setScalar(1.25);
+      sp.userData.baseX = wx2;
+      sp.userData.baseY = wy2;
+      scene.add(sp);
+      wisps.push(sp);
+    }
+  }
+
+  /* ---------- pond ---------- */
+  const pondMat = new THREE.MeshBasicMaterial({
+    color: 0x16343c,
+    transparent: true,
+    opacity: 0.92,
+  });
+  {
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(5.2, 18), pondMat);
+    pond.rotation.x = -Math.PI / 2;
+    pond.position.set(-54, 0.05, 44);
+    scene.add(pond);
+    const rockM = tex(TEX.stone, 0x6e7168);
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + Math.random() * 0.3;
+      const r = 5.1 + Math.random() * 0.6;
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.4), rockM);
+      st.position.set(-54 + Math.cos(a) * r, 0.14, 44 + Math.sin(a) * r);
+      st.rotation.y = Math.random() * 3;
+      scene.add(st);
+    }
+    const reedM = makeMat(0x2c5a2e);
+    for (let i = 0; i < 9; i++) {
+      const a = Math.PI * 0.15 + (i / 9) * Math.PI * 0.9;
+      const r = 4.6 + Math.random() * 0.8;
+      const reed = new THREE.Mesh(new THREE.ConeGeometry(0.07, 1.1 + Math.random() * 0.5, 4), reedM);
+      reed.position.set(-54 + Math.cos(a) * r, 0.6, 44 + Math.sin(a) * r);
+      reed.rotation.z = (Math.random() - 0.5) * 0.2;
+      scene.add(reed);
+    }
+    const lilyM = makeMat(0x2c6a30);
+    for (const [lx, lz] of [
+      [-55.4, 43.2],
+      [-52.6, 45.4],
+      [-54.8, 46.2],
+    ]) {
+      const lily = new THREE.Mesh(new THREE.CircleGeometry(0.36, 7), lilyM);
+      lily.rotation.x = -Math.PI / 2;
+      lily.position.set(lx, 0.08, lz);
+      scene.add(lily);
+    }
+  }
+
+  /* ---------- clothesline ---------- */
+  {
+    const poleM = tex(TEX.woodGrain, 0x5d4527);
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 5), poleM);
+    p1.position.set(12, 1.35, -29);
+    const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 5), poleM);
+    p2.position.set(17, 1.35, -27);
+    scene.add(p1, p2);
+    const rope = new THREE.Mesh(new THREE.BoxGeometry(5.45, 0.035, 0.035), makeMat(0xb09a60));
+    rope.position.set(14.5, 2.6, -28);
+    rope.rotation.y = Math.atan2(2, 5);
+    scene.add(rope);
+    const shirtCols = [0xd8d0b8, 0xa23a2c, 0x7a8a5a];
+    const dirX = 5 / 5.385;
+    const dirZ = 2 / 5.385;
+    for (let i = 0; i < 3; i++) {
+      const off = (i - 1) * 1.55;
+      const shirt = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.72, 0.95),
+        makeMat(shirtCols[i], { side: THREE.DoubleSide })
+      );
+      shirt.position.set(14.5 + dirX * off, 2.08, -28 + dirZ * off);
+      shirt.rotation.y = Math.atan2(2, 5);
+      shirt.rotation.z = 0.08 + i * 0.04;
+      scene.add(shirt);
+    }
+  }
+
+  /* ---------- tavern signpost ---------- */
+  {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.8, 0.14), tex(TEX.woodGrain, 0x4e3b24));
+    pole.position.y = 1.4;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.95, 0.09), tex(TEX.planks, 0x6e5233));
+    board.position.y = 2.35;
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.72, 0.87),
+      makeBasic(0xffffff, { map: TEX.tavernSign })
+    );
+    face.position.set(0, 2.35, 0.052);
+    const bracket1 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.34, 0.09), tex(TEX.steel, 0x4a4f54));
+    bracket1.position.set(-0.7, 2.75, 0);
+    const bracket2 = bracket1.clone();
+    bracket2.position.x = 0.7;
+    const small = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.4, 0.07), tex(TEX.planks, 0x5d4527));
+    small.position.set(0.1, 1.45, 0);
+    small.rotation.y = 2.6;
+    g.add(pole, board, face, bracket1, bracket2, small);
+    g.position.set(5, 0, -13);
+    g.rotation.y = -0.4;
+    scene.add(g);
+    addObs(5, -13, 0.25, 0.25);
+  }
+
+  /* ---------- torches ---------- */
+  const torchMats: THREE.MeshLambertMaterial[] = [];
+  {
+    const torchAt = (x: number, z: number): void => {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 2.3, 5), tex(TEX.bark, 0x5d4527));
+      pole.position.y = 1.15;
+      const wrap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.2), makeMat(0x8a6a42, { map: TEX.hay }));
+      wrap.position.y = 2.2;
+      const headM = makeMat(0xff9a3c, { emissive: 0xff7a1c, emissiveIntensity: 1.6 });
+      torchMats.push(headM);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.24), headM);
+      head.position.y = 2.42;
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.16, 0.5, 5),
+        makeBasic(0xffc26a, {
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        })
+      );
+      flame.position.y = 2.72;
+      const light = new THREE.PointLight(0xff8a2c, 14, 15, 2);
+      light.position.y = 2.5;
+      torchLights.push(light);
+      g.add(pole, wrap, head, flame, light);
+      g.position.set(x, 0, z);
+      scene.add(g);
+      addObs(x, z, 0.2, 0.2);
+    };
+    torchAt(1, 3);
+    torchAt(-13, -8);
+    torchAt(51, 11);
+  }
+
+  /* ---------- woodpile ---------- */
+  {
+    const logM = tex(TEX.bark, 0x6e5638);
+    for (let row = 0; row < 3; row++)
+      for (let i = 0; i < 4 - row; i++) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.8, 6), logM);
+        log.rotation.z = Math.PI / 2;
+        log.position.set(-31, 0.24 + row * 0.42, 30.3 + i * 0.46 + row * 0.23);
+        scene.add(log);
+      }
+    addObs(-31, 31, 0.55, 1.25);
+  }
+
+  /* ---------- stumps & fallen logs ---------- */
+  {
+    const barkM = tex(TEX.bark, 0x6e5638);
+    const stump1 = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.52, 0.55, 6), barkM);
+    stump1.position.set(-11, 0.27, -27);
+    const stump2 = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 0.42, 6), barkM);
+    stump2.position.set(30, 0.21, 42);
+    const fallen = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 3.4, 6), barkM);
+    fallen.rotation.z = Math.PI / 2;
+    fallen.rotation.y = 0.7;
+    fallen.position.set(17, 0.3, -38);
+    const fallen2 = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 2.8, 6), barkM);
+    fallen2.rotation.z = Math.PI / 2;
+    fallen2.rotation.y = -0.9;
+    fallen2.position.set(-58, 0.26, -14);
+    scene.add(stump1, stump2, fallen, fallen2);
+    addObs(-11, -27, 0.45, 0.45);
+    addObs(30, 42, 0.4, 0.4);
+  }
+
   /* ---------- lights ---------- */
   scene.add(new THREE.AmbientLight(0x2a3d2e, 1.15));
   const moonLight = new THREE.DirectionalLight(0xbfe8c0, 1.9);
@@ -716,5 +1295,13 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     lanternMats,
     shipMats,
     shipGlow,
+    wheat,
+    auroraMat,
+    fogBanks,
+    wisps,
+    torchMats,
+    torchLights,
+    pondMat,
+    smokeSpots,
   };
 }

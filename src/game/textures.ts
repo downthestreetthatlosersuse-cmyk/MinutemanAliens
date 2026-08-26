@@ -516,4 +516,78 @@ export const TEX = {
     }
     speckle(ctx, s, 60, ["#9c9172", "#c9bf9f"], 0.35);
   }),
+
+  /* ---------- backdrop ---------- */
+  skyGradient: makeTex(32, (ctx, s) => {
+    const g = ctx.createLinearGradient(0, 0, 0, s * 0.5);
+    g.addColorStop(0, "#020911");
+    g.addColorStop(0.38, "#07222c");
+    g.addColorStop(0.7, "#0e3a33");
+    g.addColorStop(0.9, "#2c5238");
+    g.addColorStop(1, "#57684a");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s * 0.5 + 1);
+    ctx.fillStyle = "#57684a";
+    ctx.fillRect(0, s * 0.5, s, s * 0.5);
+  }, false),
+
+  aurora: makeTex(128, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    for (let band = 0; band < 3; band++) {
+      const yMid = s * (0.24 + band * 0.22);
+      for (let x = 0; x < s; x++) {
+        const wob =
+          Math.sin(x * 0.09 + band * 2.1) * 6 + Math.sin(x * 0.023 + band) * 4;
+        const thick = 5 + Math.sin(x * 0.05 + band * 4) * 2.5;
+        const g = ctx.createLinearGradient(0, yMid + wob - thick, 0, yMid + wob + thick);
+        const a = 0.55 - band * 0.14;
+        const col = band === 1 ? "110,255,200" : "84,230,120";
+        g.addColorStop(0, "rgba(84,230,120,0)");
+        g.addColorStop(0.5, `rgba(${col},${a})`);
+        g.addColorStop(1, "rgba(84,230,120,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(x, yMid + wob - thick, 1, thick * 2);
+      }
+    }
+  }),
+
+  tavernSign: makeTex(128, (ctx, s) => {
+    grayscaleBase(ctx, s, "#5a422a");
+    for (let y = 0; y < s; y += 14) {
+      ctx.fillStyle = y % 28 ? "#523b24" : "#61482e";
+      ctx.fillRect(0, y, s, 14);
+      ctx.fillStyle = "rgba(40,28,14,0.55)";
+      ctx.fillRect(0, y + 13, s, 1);
+      for (let g2 = 0; g2 < 4; g2++) {
+        ctx.fillStyle = "rgba(38,26,14,0.3)";
+        ctx.fillRect(0, y + ((Math.random() * 12) | 0), s, 1);
+      }
+    }
+    ctx.strokeStyle = "#2e2012";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(4, 4, s - 8, s - 8);
+    ctx.fillStyle = "#c9a24b";
+    for (const [nx, ny] of [[10, 10], [s - 10, 10], [10, s - 10], [s - 10, s - 10]])
+      ctx.fillRect(nx - 2, ny - 2, 5, 5);
+    ctx.fillStyle = "#e8d9a8";
+    ctx.font = "bold 17px serif";
+    ctx.textAlign = "center";
+    ctx.fillText("GREEN DRAGON", s / 2, 34);
+    ctx.fillStyle = "#d8a648";
+    ctx.fillRect(s / 2 - 40, 41, 80, 3);
+    /* tankard */
+    ctx.fillStyle = "#c9a24b";
+    ctx.fillRect(s / 2 - 12, 52, 20, 26);
+    ctx.strokeStyle = "#c9a24b";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(s / 2 + 13, 65, 8, -1.2, 1.2);
+    ctx.stroke();
+    ctx.fillStyle = "#f0e6c8";
+    ctx.fillRect(s / 2 - 12, 49, 20, 6);
+    ctx.fillStyle = "#8a6a34";
+    ctx.font = "bold 12px serif";
+    ctx.fillText("TAVERN  •  1776", s / 2, 100);
+    speckle(ctx, s, 220, ["#4a3520", "#6b5334"], 0.3);
+  }, false),
 };

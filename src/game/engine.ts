@@ -96,6 +96,8 @@ export class Game {
   private saucer: DropSaucer;
   private prevBeam = false;
   private titleDropT = 1.5;
+  private smokeT = 0;
+  private starT = 4;
 
   state: GameState = "title";
 
@@ -804,6 +806,77 @@ export class Game {
     for (let i = 0; i < this.world.lanternMats.length; i++) {
       this.world.lanternMats[i].emissiveIntensity =
         1.05 + Math.sin(this.time * 12.7 + i * 9.3) * 0.22 + (Math.random() - 0.5) * 0.12;
+    }
+
+    /* wheat breeze */
+    for (let i = 0; i < this.world.wheat.length; i++)
+      this.world.wheat[i].rotation.z =
+        Math.sin(this.time * 1.4 + i * 2.2) * 0.035 +
+        Math.sin(this.time * 3.7 + i) * 0.008;
+
+    /* aurora drift */
+    this.world.auroraMat.opacity = 0.38 + 0.18 * Math.sin(this.time * 0.37);
+    if (this.world.auroraMat.map) this.world.auroraMat.map.offset.x += dt * 0.006;
+
+    /* fog banks */
+    for (const fb of this.world.fogBanks) {
+      fb.sprite.position.x += fb.speed * dt;
+      if (fb.sprite.position.x > 138) fb.sprite.position.x = -138;
+    }
+
+    /* graveyard wisps */
+    for (let i = 0; i < this.world.wisps.length; i++) {
+      const w = this.world.wisps[i];
+      w.position.y = (w.userData.baseY as number) + Math.sin(this.time * 1.6 + i * 2.4) * 0.45;
+      w.position.x = (w.userData.baseX as number) + Math.sin(this.time * 0.7 + i * 3.1) * 0.7;
+      (w.material as THREE.SpriteMaterial).opacity =
+        0.32 + 0.25 * Math.sin(this.time * 2.2 + i * 1.7);
+    }
+
+    /* torches */
+    for (let i = 0; i < this.world.torchMats.length; i++)
+      this.world.torchMats[i].emissiveIntensity =
+        1.4 + Math.sin(this.time * 14 + i * 7) * 0.5 + (Math.random() - 0.5) * 0.4;
+    for (let i = 0; i < this.world.torchLights.length; i++)
+      this.world.torchLights[i].intensity =
+        13 + Math.sin(this.time * 11 + i * 5) * 4 + Math.random() * 3;
+
+    /* pond shimmer */
+    this.world.pondMat.opacity = 0.86 + 0.08 * Math.sin(this.time * 1.8);
+
+    /* smoke from the burning farmhouse */
+    this.smokeT -= dt;
+    if (this.smokeT <= 0) {
+      this.smokeT = 0.4;
+      for (const s of this.world.smokeSpots)
+        this.particles.burst(s, {
+          count: 2,
+          colors: [0x3a3a38, 0x55524c, 0x2a2824],
+          speed: 1.1,
+          size: 0.55,
+          life: 2.8,
+          grav: -1.4,
+          up: 1.2,
+          drag: 0.35,
+        });
+    }
+
+    /* shooting stars */
+    this.starT -= dt;
+    if (this.starT <= 0) {
+      this.starT = 7 + Math.random() * 9;
+      const a = Math.random() * Math.PI * 2;
+      tmpV1.set(Math.cos(a) * 150, 85 + Math.random() * 45, Math.sin(a) * 150);
+      this.particles.burst(tmpV1, {
+        count: 6,
+        colors: [0xd8ffe8, 0x9fd8b0],
+        speed: 26,
+        size: 0.5,
+        life: 0.7,
+        grav: 0,
+        up: 0,
+        drag: 0,
+      });
     }
   }
 
