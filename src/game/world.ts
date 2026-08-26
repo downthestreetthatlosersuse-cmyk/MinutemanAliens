@@ -29,6 +29,7 @@ export interface WorldRefs {
   bats: { group: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh; ang: number; radius: number; h: number; speed: number; flap: number }[];
   fireflies: THREE.Sprite[];
   starsTwinkle: THREE.PointsMaterial;
+  moonPos: THREE.Vector3;
 }
 
 export function collideCircle(
@@ -711,11 +712,12 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
   }
 
   /* ---------- sky: moon + halo ---------- */
+  const moonPos = new THREE.Vector3(-115, 74, -165);
   const moon = new THREE.Mesh(
     new THREE.SphereGeometry(15, 12, 10),
     makeBasic(0xffffff, { map: TEX.moon, fog: false })
   );
-  moon.position.set(-115, 74, -165);
+  moon.position.copy(moonPos);
   scene.add(moon);
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -826,6 +828,8 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     size: 2.6,
     sizeAttenuation: false,
     fog: false,
+    transparent: true,
+    opacity: 0.7,
   });
   scene.add(new THREE.Points(starGeo2, starsTwinkle));
 
@@ -964,6 +968,104 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     f.userData.baseY = by;
     scene.add(f);
     fireflies.push(f);
+  }
+
+  /* ---------- distant colonial village (beyond the treeline) ---------- */
+  {
+    const vwinM = new THREE.MeshBasicMaterial({ color: 0xffc06a, fog: false });
+    const vbodyM = makeMat(0x2a241a, { map: TEX.logs });
+    const vroofM = makeMat(0x20180e, { map: TEX.roof });
+    const spotsV: [number, number, number][] = [
+      [-58, -122, 0.4],
+      [-42, -128, -0.7],
+      [-74, -116, 1.3],
+    ];
+    for (const [vx, vz, vr] of spotsV) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(7, 4.4, 5.6), vbodyM);
+      body.position.y = 2.2;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(6.2, 2.8, 4), vroofM);
+      roof.position.y = 5.7;
+      roof.rotation.y = Math.PI / 4;
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), vwinM);
+      win.position.set(0, 2.4, 2.83);
+      const win2 = win.clone();
+      win2.position.x = -2.3;
+      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.2, 0.9), makeMat(0x1c1812));
+      chimney.position.set(2.2, 5.6, -1);
+      g.add(body, roof, win, win2, chimney);
+      g.position.set(vx, 0, vz);
+      g.rotation.y = vr;
+      scene.add(g);
+    }
+    /* village chapel spire */
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(2.4, 12, 4), makeMat(0x1e2a20));
+    spire.position.set(-92, 6, -104);
+    spire.rotation.y = Math.PI / 4;
+    const nave = new THREE.Mesh(new THREE.BoxGeometry(6, 4, 9), makeMat(0x26211a));
+    nave.position.set(-92, 2, -104);
+    const spireWin = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 2), vwinM);
+    spireWin.position.set(-92, 6.5, -101.4);
+    scene.add(spire, nave, spireWin);
+  }
+
+  /* ---------- burning watchtower on the ridge ---------- */
+  {
+    const g = new THREE.Group();
+    const postM = makeMat(0x241a10, { map: TEX.bark });
+    for (const [px, pz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3]]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 15, 0.4), postM);
+      post.position.set(px, 7.5, pz);
+      g.add(post);
+    }
+    const platM = makeMat(0x2c2013, { map: TEX.planks });
+    for (const py of [7, 12, 15]) {
+      const plat = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.35, 3.6), platM);
+      plat.position.y = py;
+      g.add(plat);
+    }
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(3, 2.6, 3), makeMat(0x221708, { map: TEX.planks }));
+    cabin.position.y = 16.5;
+    const cabWin = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.4, 1.4),
+      new THREE.MeshBasicMaterial({ color: 0xff7a30, fog: false })
+    );
+    cabWin.position.set(0, 16.6, 1.52);
+    const fireGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glowRadial,
+        color: 0xff7a2a,
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      })
+    );
+    fireGlow.position.y = 18.6;
+    fireGlow.scale.setScalar(9);
+    g.add(cabin, cabWin, fireGlow);
+    g.position.set(96, 0, 40);
+    scene.add(g);
+    smokeSpots.push(new THREE.Vector3(96, 18, 40));
+  }
+
+  /* ---------- moonlight pool on the green ---------- */
+  {
+    const pool = new THREE.Mesh(
+      new THREE.CircleGeometry(11, 18),
+      new THREE.MeshBasicMaterial({
+        map: TEX.glowRadial,
+        color: 0xbfe8c0,
+        transparent: true,
+        opacity: 0.06,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(8, 0.03, -4);
+    scene.add(pool);
   }
 
   /* ---------- flagpole on the green ---------- */
@@ -1470,5 +1572,11 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     torchLights,
     pondMat,
     smokeSpots,
+    clouds,
+    scouts,
+    bats,
+    fireflies,
+    starsTwinkle,
+    moonPos,
   };
 }

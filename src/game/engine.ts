@@ -1038,6 +1038,55 @@ export class Game {
         drag: 0,
       });
     }
+
+    /* twinkle layer */
+    this.world.starsTwinkle.opacity = 0.55 + Math.sin(this.time * 2.7) * 0.4;
+
+    /* drifting cloud banks */
+    for (const cl of this.world.clouds) {
+      cl.ang += cl.speed * dt;
+      cl.sprite.position.set(
+        Math.cos(cl.ang) * cl.radius,
+        cl.baseY + Math.sin(this.time * 0.2 + cl.ang * 3) * 2,
+        Math.sin(cl.ang) * cl.radius
+      );
+    }
+
+    /* scout drones patrolling the far sky */
+    for (let i = 0; i < this.world.scouts.length; i++) {
+      const sc = this.world.scouts[i];
+      sc.ang += sc.speed * dt;
+      const x = Math.cos(sc.ang) * sc.radius;
+      const z = Math.sin(sc.ang) * sc.radius;
+      sc.mesh.position.set(x, sc.h + Math.sin(this.time * 0.8 + i * 2) * 3, z);
+      sc.mesh.rotation.y = -sc.ang - Math.PI / 2;
+      sc.mesh.rotation.z = Math.sin(sc.ang) * 0.12;
+      sc.tip.color.setHex(Math.floor(this.time * 3 + i) % 2 === 0 ? 0xff4a2a : 0x3a120a);
+    }
+
+    /* bats circling the moon */
+    for (let i = 0; i < this.world.bats.length; i++) {
+      const b = this.world.bats[i];
+      b.ang += b.speed * dt;
+      const x = this.world.moonPos.x + Math.cos(b.ang) * b.radius;
+      const z = this.world.moonPos.z + Math.sin(b.ang) * b.radius;
+      b.group.position.set(x, b.h + Math.sin(this.time * 1.3 + i * 2) * 4, z);
+      b.group.rotation.y = -b.ang - Math.PI / 2;
+      const flap = Math.sin(this.time * 16 + b.flap) * 0.85;
+      b.wingL.rotation.y = flap;
+      b.wingR.rotation.y = -flap;
+    }
+
+    /* fireflies */
+    for (let i = 0; i < this.world.fireflies.length; i++) {
+      const f = this.world.fireflies[i];
+      f.position.y =
+        (f.userData.baseY as number) + Math.sin(this.time * 1.1 + i * 1.9) * 0.4;
+      f.position.x =
+        (f.userData.baseX as number) + Math.sin(this.time * 0.5 + i * 2.7) * 0.8;
+      (f.material as THREE.SpriteMaterial).opacity =
+        0.18 + 0.4 * Math.max(0, Math.sin(this.time * 2.4 + i * 3.3));
+    }
   }
 
   private updateSaucer(dt: number): void {
