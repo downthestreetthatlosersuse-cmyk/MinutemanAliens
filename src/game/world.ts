@@ -247,9 +247,9 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
   {
     const wallTex = TEX.forestWall.clone();
     wallTex.needsUpdate = true;
-    wallTex.repeat.x = 3;
+    wallTex.repeat.x = 4;
     const wall = new THREE.Mesh(
-      new THREE.CylinderGeometry(230, 230, 78, 48, 1, true),
+      new THREE.CylinderGeometry(230, 230, 40, 48, 1, true),
       new THREE.MeshBasicMaterial({
         map: wallTex,
         transparent: true,
@@ -258,7 +258,7 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
         depthWrite: false,
       })
     );
-    wall.position.y = 31;
+    wall.position.y = 32;
     scene.add(wall);
   }
 

@@ -24,6 +24,28 @@ function makeTex(size: number, draw: DrawFn, tiled = true): THREE.CanvasTexture 
   return t;
 }
 
+function makeTexW(
+  w: number,
+  h: number,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  tiled = true
+): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d")!;
+  draw(ctx, w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.colorSpace = THREE.SRGBColorSpace;
+  if (tiled) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  }
+  return t;
+}
+
 /* deterministic speckle noise */
 function speckle(
   ctx: CanvasRenderingContext2D,
@@ -618,23 +640,24 @@ export const TEX = {
     speckle(ctx, s, 220, ["#4a3520", "#6b5334"], 0.3);
   }, false),
 
-  /* painted far-forest panorama: 3 silhouette bands + haze + mist base */
-  forestWall: makeTex(512, (ctx, s) => {
-    ctx.clearRect(0, 0, s, s);
+  /* painted far-forest panorama — wide canvas so texels stay near-square
+     when wrapped around the horizon cylinder */
+  forestWall: makeTexW(1024, 160, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
     /* one pine = stacked triangles; drawn as a filled path */
     const pine = (
       x: number,
       baseY: number,
-      h: number,
-      w: number,
+      ph: number,
+      pw: number,
       fill: string
     ): void => {
       ctx.fillStyle = fill;
       const tiers = 3 + ((Math.random() * 2) | 0);
       for (let t = 0; t < tiers; t++) {
-        const ty = baseY - (h * t) / tiers;
-        const tw = w * (1 - (t / tiers) * 0.55);
-        const th = h / tiers + h * 0.16;
+        const ty = baseY - (ph * t) / tiers;
+        const tw = pw * (1 - (t / tiers) * 0.55);
+        const th = ph / tiers + ph * 0.16;
         ctx.beginPath();
         ctx.moveTo(x - tw / 2, ty);
         ctx.lineTo(x + tw / 2, ty);
@@ -644,54 +667,55 @@ export const TEX = {
       }
     };
     /* far band: hazy, low, tight jagged ridge */
-    for (let x = -30; x < s + 30; x += 9 + Math.random() * 7) {
-      const h = 60 + Math.random() * 70;
-      pine(x, s * 0.62, h, h * 0.42, "#0e2415");
+    for (let x = -40; x < w + 40; x += 12 + Math.random() * 9) {
+      const ph = 26 + Math.random() * 22;
+      pine(x, h * 0.58, ph, ph * 0.5, "#0e2415");
     }
     ctx.fillStyle = "#0e2415";
-    ctx.fillRect(0, s * 0.6, s, s * 0.4);
+    ctx.fillRect(0, h * 0.56, w, h * 0.44);
     /* mid band */
-    for (let x = -30; x < s + 30; x += 14 + Math.random() * 12) {
-      const h = 105 + Math.random() * 95;
-      pine(x, s * 0.74, h, h * 0.4, "#081a0e");
+    for (let x = -40; x < w + 40; x += 17 + Math.random() * 13) {
+      const ph = 38 + Math.random() * 32;
+      pine(x, h * 0.74, ph, ph * 0.46, "#081a0e");
     }
     ctx.fillStyle = "#081a0e";
-    ctx.fillRect(0, s * 0.72, s, s * 0.28);
+    ctx.fillRect(0, h * 0.72, w, h * 0.28);
     /* near band: tall pines, some with bare dead tops */
-    for (let x = -30; x < s + 30; x += 22 + Math.random() * 20) {
-      const h = 165 + Math.random() * 150;
-      pine(x, s * 0.9, h, h * 0.36, "#040f08");
-      if (Math.random() < 0.12) {
+    for (let x = -40; x < w + 40; x += 24 + Math.random() * 22) {
+      const ph = 62 + Math.random() * 66;
+      pine(x, h * 0.9, ph, ph * 0.42, "#040f08");
+      if (Math.random() < 0.1) {
         /* dead snag poking above the canopy */
         ctx.fillStyle = "#040f08";
-        ctx.fillRect(x - 2, s * 0.9 - h - 26 - Math.random() * 22, 4, 30 + h * 0.12);
-        ctx.fillRect(x - 9, s * 0.9 - h - 8, 7, 3);
-        ctx.fillRect(x + 3, s * 0.9 - h - 18, 8, 3);
+        const sy = h * 0.9 - ph - 12 - Math.random() * 12;
+        ctx.fillRect(x - 1.5, sy, 3, 16 + ph * 0.1);
+        ctx.fillRect(x - 6, sy + 7, 5, 2);
+        ctx.fillRect(x + 2, sy + 12, 5, 2);
       }
     }
     ctx.fillStyle = "#040f08";
-    ctx.fillRect(0, s * 0.88, s, s * 0.12);
+    ctx.fillRect(0, h * 0.88, w, h * 0.12);
     /* erase the top so the sky shows through above the treeline */
-    const fade = ctx.createLinearGradient(0, 0, 0, s * 0.52);
+    const fade = ctx.createLinearGradient(0, 0, 0, h * 0.55);
     fade.addColorStop(0, "rgba(0,0,0,1)");
-    fade.addColorStop(0.55, "rgba(0,0,0,1)");
+    fade.addColorStop(0.5, "rgba(0,0,0,1)");
     fade.addColorStop(1, "rgba(0,0,0,0)");
     ctx.globalCompositeOperation = "destination-out";
     ctx.fillStyle = fade;
-    ctx.fillRect(0, 0, s, s * 0.52);
+    ctx.fillRect(0, 0, w, h * 0.55);
     ctx.globalCompositeOperation = "source-over";
     /* ground mist blending the base into the fog color */
-    const mist = ctx.createLinearGradient(0, s * 0.82, 0, s);
+    const mist = ctx.createLinearGradient(0, h * 0.8, 0, h);
     mist.addColorStop(0, "rgba(8,20,13,0)");
-    mist.addColorStop(1, "rgba(8,20,13,0.9)");
+    mist.addColorStop(1, "rgba(8,20,13,0.92)");
     ctx.fillStyle = mist;
-    ctx.fillRect(0, s * 0.82, s, s * 0.18);
+    ctx.fillRect(0, h * 0.8, w, h * 0.2);
     /* faint haze band between far and mid for depth */
-    const haze = ctx.createLinearGradient(0, s * 0.56, 0, s * 0.66);
+    const haze = ctx.createLinearGradient(0, h * 0.5, 0, h * 0.62);
     haze.addColorStop(0, "rgba(22,46,32,0)");
     haze.addColorStop(0.5, "rgba(22,46,32,0.28)");
     haze.addColorStop(1, "rgba(22,46,32,0)");
     ctx.fillStyle = haze;
-    ctx.fillRect(0, s * 0.56, s, s * 0.1);
+    ctx.fillRect(0, h * 0.5, w, h * 0.12);
   }),
 };
