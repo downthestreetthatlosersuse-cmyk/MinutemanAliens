@@ -25,6 +25,9 @@ export interface HudState {
   score: number;
   kills: number;
   intermission: boolean;
+  bloom: number;
+  streak: number;
+  streakMult: number;
 }
 
 export interface FinalStats {
@@ -39,7 +42,7 @@ export interface GameHooks {
   onHud: (h: HudState) => void;
   onState: (s: GameState) => void;
   onBanner: (title: string, sub: string) => void;
-  onHitmarker: (kill: boolean) => void;
+  onHitmarker: (kill: boolean, crit: boolean) => void;
   onHurt: () => void;
   onToast: (text: string) => void;
 }
@@ -96,6 +99,20 @@ export class Game {
   private saucer: DropSaucer;
   private prevBeam = false;
   private titleDropT = 1.5;
+
+  /* shooting feel */
+  private bloom = 0;
+  private swapT = 1;
+  private meleeT = 0;
+  private meleeCd = 0;
+  private swayX = 0;
+  private swayY = 0;
+  private swayTX = 0;
+  private swayTY = 0;
+  private tracers: { mesh: THREE.Mesh; t: number }[] = [];
+  /* kill streaks */
+  private streak = 0;
+  private streakT = 0;
   private smokeT = 0;
   private starT = 4;
 
@@ -334,6 +351,11 @@ export class Game {
     this.projectiles = [];
     for (const p of this.pickups) this.scene.remove(p.group);
     this.pickups = [];
+    for (const t of this.tracers) this.scene.remove(t.mesh);
+    this.tracers = [];
+    this.streak = 0;
+    this.streakT = 0;
+    this.bloom = 0;
   }
 
   private spawnDecor(): void {
@@ -375,8 +397,12 @@ export class Game {
   }
 
   private onMouseDown(e: MouseEvent): void {
-    if (e.button !== 0) return;
     if (this.state !== "playing" || document.pointerLockElement !== this.canvas) return;
+    if (e.button === 2) {
+      this.meleeAttack();
+      return;
+    }
+    if (e.button !== 0) return;
     this.mouseDown = true;
     if (!WEAPONS[this.slot].auto) this.tryFire();
   }
@@ -389,6 +415,9 @@ export class Game {
       -1.45,
       1.45
     );
+    /* feed weapon sway lag from look speed */
+    this.swayTX = THREE.MathUtils.clamp(this.swayTX - e.movementX * 0.0011, -0.09, 0.09);
+    this.swayTY = THREE.MathUtils.clamp(this.swayTY - e.movementY * 0.0009, -0.06, 0.06);
   }
 
   private onWheel(e: WheelEvent): void {
@@ -412,7 +441,8 @@ export class Game {
     }
     this.slot = i;
     this.reloading = false;
-    this.cooldown = Math.max(this.cooldown, 0.18);
+    this.cooldown = Math.max(this.cooldown, 0.22);
+    this.swapT = 0;
     this.setViewmodelVisible();
     this.sfx.ui();
     this.pushHud();
@@ -464,15 +494,34 @@ export class Game {
     /* smoke puff at the muzzle */
     vm.muzzle.getWorldPosition(tmpV1);
     this.particles.burst(tmpV1, {
-      count: 4,
+      count: def.id === "musket" ? 7 : 4,
       colors: [0x9aa5a0, 0x6d7672, 0xc9cfc9],
       speed: 1.2,
-      size: 0.1,
+      size: def.id === "musket" ? 0.14 : 0.1,
       life: 0.7,
       grav: -1.5,
       drag: 3,
       up: 0.3,
     });
+
+    /* crosshair bloom + ejected brass */
+    this.bloom = Math.min(1, this.bloom + def.kick * 7.5);
+    if (!def.projectile) {
+      vm.group.getWorldPosition(tmpV2);
+      this.camera.getWorldDirection(tmpV3);
+      tmpV2.addScaledVector(tmpV3, 0.2);
+      tmpV2.y -= 0.05;
+      this.particles.burst(tmpV2, {
+        count: 1,
+        colors: [0xc9a24b, 0xa8842f, 0xe8c96a],
+        speed: 2.6,
+        size: 0.045,
+        life: 0.65,
+        grav: 17,
+        up: 0.5,
+        drag: 0.4,
+      });
+    }
 
     if (def.projectile) {
       this.spawnMortar(def);
@@ -480,6 +529,59 @@ export class Game {
       this.hitscan(def);
     }
     this.pushHud();
+  }
+
+  /** Right-click bayonet / pistol-whip lunge. */
+  private meleeAttack(): void {
+    if (this.meleeCd > 0 || this.reloading) return;
+    this.meleeCd = 0.55;
+    this.meleeT = 1;
+    this.sfx.bayonet();
+    this.kick = Math.min(0.1, this.kick + 0.012);
+
+    this.camera.getWorldPosition(tmpV1);
+    this.camera.getWorldDirection(tmpV2);
+    let struck = false;
+    for (const e of [...this.enemies]) {
+      if (!e.spawned || e.dead || e.dying) continue;
+      tmpV3.copy(e.group.position);
+      tmpV3.y += this.kind_height(e.kind) * 0.5;
+      const toE = tmpV3.clone().sub(tmpV1);
+      const d = toE.length();
+      if (d > 3.1) continue;
+      if (toE.normalize().dot(tmpV2) < 0.45) continue;
+      struck = true;
+      e.takeDamage(45);
+      /* knockback */
+      const push = e.kind === "goliath" ? 0.25 : 1.15;
+      e.group.position.x = THREE.MathUtils.clamp(
+        e.group.position.x + tmpV2.x * push,
+        -94,
+        94
+      );
+      e.group.position.z = THREE.MathUtils.clamp(
+        e.group.position.z + tmpV2.z * push,
+        -94,
+        94
+      );
+      this.particles.burst(tmpV3, {
+        count: 12,
+        colors: [0x7dff3f, 0x4fae35, 0xb6ff7a],
+        speed: 6,
+        size: 0.12,
+        life: 0.5,
+        grav: 15,
+        up: 0.5,
+      });
+      if (e.hp <= 0) {
+        this.killEnemy(e);
+        this.hooks.onHitmarker(true, false);
+      } else {
+        this.sfx.bayonetHit();
+        this.hooks.onHitmarker(false, false);
+      }
+    }
+    if (!struck) this.bloom = Math.min(1, this.bloom + 0.15);
   }
 
   private hitscan(def: WeaponDef): void {
@@ -496,18 +598,30 @@ export class Game {
     this.raycaster.set(tmpV1, tmpV3);
     this.raycaster.far = 220;
     const targets: THREE.Object3D[] = [];
-    for (const e of this.enemies) if (e.spawned && !e.dead) targets.push(...e.hitMeshes);
+    for (const e of this.enemies)
+      if (e.spawned && !e.dead && !e.dying) targets.push(...e.hitMeshes);
     const hit = this.raycaster.intersectObjects(targets, false)[0];
+
+    /* tracer streak from muzzle */
+    const vm = this.viewmodels[this.slot];
+    vm.muzzle.getWorldPosition(tmpV1);
+    const end = hit ? hit.point.clone() : tmpV1.clone().addScaledVector(tmpV3, 90);
+    this.spawnTracer(tmpV1.clone(), end);
+
     if (!hit) return;
     const enemy = (hit.object.userData.enemy as Enemy | undefined);
     if (!enemy || enemy.dead) return;
     this.hits++;
-    enemy.takeDamage(def.damage);
+    const crit = hit.object.userData.head === true;
+    enemy.takeDamage(def.damage * (crit ? 2 : 1));
     this.sfx.alienHit();
+    if (crit) this.sfx.crit();
     this.particles.burst(hit.point, {
-      count: 10,
-      colors: [0x7dff3f, 0x4fae35, 0xb6ff7a],
-      speed: 5,
+      count: crit ? 16 : 10,
+      colors: crit
+        ? [0xffe98a, 0xb6ff7a, 0x7dff3f]
+        : [0x7dff3f, 0x4fae35, 0xb6ff7a],
+      speed: crit ? 7 : 5,
       size: 0.11,
       life: 0.5,
       grav: 16,
@@ -515,12 +629,33 @@ export class Game {
     });
     if (enemy.hp <= 0) {
       this.killEnemy(enemy);
-      this.hooks.onHitmarker(true);
+      this.hooks.onHitmarker(true, crit);
       this.sfx.hitmark(true);
     } else {
-      this.hooks.onHitmarker(false);
+      this.hooks.onHitmarker(false, crit);
       this.sfx.hitmark(false);
     }
+  }
+
+  private spawnTracer(from: THREE.Vector3, to: THREE.Vector3): void {
+    const len = from.distanceTo(to);
+    if (len < 0.5) return;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.035, 0.035, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe3a0,
+        fog: false,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    mesh.position.copy(from).lerp(to, 0.5);
+    mesh.scale.z = len;
+    mesh.lookAt(to);
+    this.scene.add(mesh);
+    this.tracers.push({ mesh, t: 0 });
   }
 
   private spawnMortar(def: WeaponDef): void {
@@ -637,9 +772,23 @@ export class Game {
 
   private killEnemy(e: Enemy): void {
     if (e.dead) return;
-    e.dead = true;
-    this.score += e.score;
+    e.beginDeath();
     this.kills++;
+
+    /* kill streak bonus */
+    this.streak = this.streakT > 0 ? this.streak + 1 : 1;
+    this.streakT = 3.5;
+    const mult = Math.min(3, 1 + (this.streak - 1) * 0.25);
+    this.score += Math.round(e.score * mult);
+    if (this.streak === 3 || this.streak === 5 || this.streak === 8 || this.streak === 12) {
+      this.hooks.onToast(
+        this.streak >= 8
+          ? `VIRGINIA REEL — BOUNTY ×${mult.toFixed(2)}`
+          : `FUSILLADE ×${this.streak} — BOUNTY ×${mult.toFixed(2)}`
+      );
+      this.sfx.chime(this.streak);
+    }
+
     this.sfx.alienDie();
     const pos = e.group.position;
     pos.y += this.kind_height(e.kind) * 0.5;
@@ -652,12 +801,12 @@ export class Game {
       grav: 14,
       up: 0.7,
     });
-    this.scene.remove(e.group);
-    this.enemies.splice(this.enemies.indexOf(e), 1);
 
+    const dropAt = e.group.position.clone();
+    dropAt.y = 0;
     const roll = Math.random();
-    if (roll < 0.15) this.spawnPickup("health", e.group.position);
-    else if (roll < 0.36) this.spawnPickup("powder", e.group.position);
+    if (roll < 0.15) this.spawnPickup("health", dropAt);
+    else if (roll < 0.36) this.spawnPickup("powder", dropAt);
     this.pushHud();
   }
 
@@ -783,6 +932,17 @@ export class Game {
     else if (this.state === "title") this.updateAttract(dt);
 
     this.particles.update(dt);
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tr = this.tracers[i];
+      tr.t += dt / 0.07;
+      (tr.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - tr.t);
+      if (tr.t >= 1) {
+        this.scene.remove(tr.mesh);
+        tr.mesh.geometry.dispose();
+        (tr.mesh.material as THREE.Material).dispose();
+        this.tracers.splice(i, 1);
+      }
+    }
     this.explosionLight.intensity = Math.max(0, this.explosionLight.intensity - 320 * dt);
     this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - 600 * dt);
     if (this.flashT > 0) {
@@ -953,9 +1113,25 @@ export class Game {
     this.vy -= 24 * dt;
     this.yaw.position.y += this.vy * dt;
     if (this.yaw.position.y <= 1.7) {
+      const impact = this.vy;
       this.yaw.position.y = 1.7;
       this.vy = 0;
       this.onGround = true;
+      if (impact < -9) {
+        tmpV1.copy(this.yaw.position);
+        tmpV1.y = 0.15;
+        this.particles.burst(tmpV1, {
+          count: 8,
+          colors: [0x4a4436, 0x3a3320, 0x57503f],
+          speed: 2.4,
+          size: 0.1,
+          life: 0.45,
+          grav: 3,
+          up: 0.3,
+          drag: 2,
+        });
+        this.sfx.step();
+      }
     }
 
     const resolved = collideCircle(
@@ -979,6 +1155,18 @@ export class Game {
       if (this.stepAcc > 2.4) {
         this.stepAcc = 0;
         this.sfx.step();
+        tmpV1.copy(this.yaw.position);
+        tmpV1.y = 0.12;
+        this.particles.burst(tmpV1, {
+          count: 2,
+          colors: [0x4a4436, 0x3a3320],
+          speed: 0.7,
+          size: 0.07,
+          life: 0.35,
+          grav: 1,
+          up: 0.25,
+          drag: 2,
+        });
       }
     }
 
@@ -1008,18 +1196,49 @@ export class Game {
 
     if (this.mouseDown && WEAPONS[this.slot].auto) this.tryFire();
 
+    /* ---- feel timers ---- */
+    this.bloom *= Math.exp(-6.5 * dt);
+    this.swapT = Math.min(1, this.swapT + dt * 4.2);
+    this.meleeCd = Math.max(0, this.meleeCd - dt);
+    this.meleeT = Math.max(0, this.meleeT - dt * 4);
+    if (this.streakT > 0) {
+      this.streakT -= dt;
+      if (this.streakT <= 0) this.streak = 0;
+    }
+    const sb = 1 - Math.exp(-14 * dt);
+    this.swayX += (this.swayTX - this.swayX) * sb;
+    this.swayY += (this.swayTY - this.swayY) * sb;
+    this.swayTX *= Math.exp(-9 * dt);
+    this.swayTY *= Math.exp(-9 * dt);
+
     /* ---- viewmodel anim ---- */
     const vm = this.viewmodels[this.slot];
     const def = WEAPONS[this.slot];
     let dip = 0;
     if (this.reloading)
       dip = Math.sin((1 - this.reloadT / def.reloadTime) * Math.PI);
+    const swap = 1 - this.swapT;
+    const thrust = Math.sin(this.meleeT * Math.PI);
+    const idleX = Math.sin(this.time * 1.1) * 0.005 * (1 - bobAmp);
+    const idleY = Math.cos(this.time * 0.87) * 0.005 * (1 - bobAmp);
+    const sprintDip = sprint && moving ? 0.055 : 0;
     vm.group.position.set(
-      0.34 + Math.cos(this.walkT * 0.5) * 0.012 * bobAmp,
-      -0.32 + Math.sin(this.walkT) * 0.016 * bobAmp - dip * 0.2,
-      -0.55 + this.recoil * 0.1
+      0.34 +
+        Math.cos(this.walkT * 0.5) * 0.012 * bobAmp +
+        this.swayX * 0.6 + idleX,
+      -0.32 +
+        Math.sin(this.walkT) * 0.016 * bobAmp -
+        dip * 0.2 -
+        swap * 0.22 -
+        sprintDip +
+        this.swayY * 0.5 + idleY,
+      -0.55 + this.recoil * 0.1 + swap * 0.16 - thrust * 0.28
     );
-    vm.group.rotation.x = this.recoil * 0.16 + dip * 0.95;
+    vm.group.rotation.x =
+      this.kick * 1.5 + this.recoil * 0.1 + dip * 0.95 - thrust * 0.45 + swap * 0.7;
+    vm.group.rotation.y = -0.04 + this.swayX * 2.2 - thrust * 0.12;
+    vm.group.rotation.z =
+      this.swayY * 1.6 + dip * 0.55 + Math.sin(this.walkT) * 0.008 * bobAmp;
 
     /* ---- enemies, projectiles, pickups ---- */
     this.updateEnemies(dt);
@@ -1124,8 +1343,19 @@ export class Game {
         this.sfx.thud();
         if (heavy) this.shake = Math.min(1.3, this.shake + 0.4);
       },
+      sfxCue: (cue) => {
+        if (cue === "warn") this.sfx.spitWarn();
+        else this.sfx.roar();
+      },
     };
     for (const e of [...this.enemies]) e.update(dt, api);
+    /* sweep finished death animations */
+    for (const e of [...this.enemies]) {
+      if (e.gone) {
+        this.scene.remove(e.group);
+        this.enemies.splice(this.enemies.indexOf(e), 1);
+      }
+    }
     /* separation */
     for (let i = 0; i < this.enemies.length; i++) {
       for (let j = i + 1; j < this.enemies.length; j++) {
@@ -1176,6 +1406,9 @@ export class Game {
       score: this.score,
       kills: this.kills,
       intermission: this.intermission,
+      bloom: this.bloom,
+      streak: this.streak,
+      streakMult: Math.min(3, 1 + (this.streak - 1) * 0.25),
     });
   }
 }

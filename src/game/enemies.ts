@@ -13,6 +13,7 @@ export interface EnemyApi {
   spit: (from: THREE.Vector3, dir: THREE.Vector3) => void;
   screenShake: (a: number) => void;
   landed: (pos: THREE.Vector3, heavy: boolean) => void;
+  sfxCue: (cue: "warn" | "roar") => void;
 }
 
 const tmpV = new THREE.Vector3();
@@ -46,6 +47,22 @@ export class Enemy {
   private airdrop = true;
   private fallV = 0;
   private landSquash = 0;
+  /** death top-over */
+  dying = false;
+  gone = false;
+  private deathT = 0;
+  /** spitter telegraph */
+  private tellT = 0;
+  private told = false;
+  /** goliath charge */
+  private chargeState = 0; // 0 none, 1 windup, 2 dashing
+  private chargeT = 0;
+  private chargeCd = 4 + Math.random() * 3;
+  private chargeDir = new THREE.Vector3();
+  /** floating vitals bar */
+  private bar: THREE.Sprite;
+  private barMat: THREE.SpriteMaterial;
+  private barW = 1.6;
 
   /* animation refs */
   private legsL: THREE.Group[] = [];
@@ -101,6 +118,29 @@ export class Enemy {
     /* emerge just under the saucer hatch, inside the tractor beam */
     this.group.position.y = 6.4 + Math.random() * 1.4;
     this.group.scale.setScalar(1);
+
+    /* floating vitals bar */
+    this.barW = kind === "goliath" ? 2.6 : kind === "spitter" ? 1.7 : 1.4;
+    this.barMat = new THREE.SpriteMaterial({
+      map: TEX.hpBar,
+      color: 0x7dff3f,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    });
+    this.bar = new THREE.Sprite(this.barMat);
+    this.bar.scale.set(0, 0.24, 1);
+    this.bar.position.y =
+      (kind === "goliath" ? 4.3 : kind === "spitter" ? 2.1 : 1.2);
+    this.bar.visible = false;
+    this.group.add(this.bar);
+  }
+
+  beginDeath(): void {
+    if (this.dying) return;
+    this.dying = true;
+    this.dead = true;
+    this.bar.visible = false;
   }
 
   /** Skip the beam drop — appear already grounded (title decor). */
@@ -129,10 +169,11 @@ export class Enemy {
     this.glowMats.push(m);
     return m;
   }
-  private add(mesh: THREE.Mesh, hit = true): void {
+  private add(mesh: THREE.Mesh, hit = true, head = false): void {
     this.group.add(mesh);
     if (hit) {
       mesh.userData.enemy = this;
+      if (head) mesh.userData.head = true;
       this.hitMeshes.push(mesh);
     }
   }
@@ -168,7 +209,7 @@ export class Enemy {
     /* head with jaws + eye cluster */
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.4, 0.45), bodyM);
     head.position.set(0, 0.1, 0.62);
-    this.add(head);
+    this.add(head, true, true);
     const jawM = this.mat(0x24531a, TEX.chitin);
     const jawGeo = new THREE.ConeGeometry(0.08, 0.4, 4);
     const jl = new THREE.Mesh(jawGeo, jawM);
@@ -254,7 +295,7 @@ export class Enemy {
     const headM = this.mat(0x27875f, TEX.chitin);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 0.4), headM);
     head.position.set(0, 0.32, 0.85);
-    this.add(head);
+    this.add(head, true, true);
     const eyeM = this.glow(0xff3524);
     for (let i = -1; i <= 1; i++) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(i === 0 ? 0.09 : 0.06, 5, 4), eyeM);
@@ -326,7 +367,7 @@ export class Enemy {
     /* head: brow, horns, eye slit */
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.75), this.mat(0x356b2d, TEX.chitin));
     head.position.y = 3.35;
-    this.add(head);
+    this.add(head, true, true);
     const brow = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.2, 0.3), plateM);
     brow.position.set(0, 3.62, 0.3);
     this.add(brow, false);
@@ -424,6 +465,19 @@ export class Enemy {
       return;
     }
 
+    /* death: flash out and topple over */
+    if (this.dying) {
+      this.deathT += dt / 0.42;
+      const s = Math.max(0.02, 1 - this.deathT * this.deathT);
+      this.group.scale.setScalar(s);
+      this.group.rotation.x = this.deathT * 1.25;
+      this.group.position.y = -this.deathT * 0.45;
+      for (const m of this.flashMats)
+        m.emissiveIntensity = (1 - this.deathT) * 1.1;
+      if (this.deathT >= 1) this.gone = true;
+      return;
+    }
+
     const p = this.group.position;
     const dx = api.playerPos.x - p.x;
     const dz = api.playerPos.z - p.z;
@@ -434,20 +488,60 @@ export class Enemy {
     let mx = 0;
     let mz = 0;
     if (this.ranged) {
-      this.strafeT += dt;
-      if (this.strafeT > 2.4) {
-        this.strafeT = 0;
-        this.strafeDir *= -1;
+      /* spit telegraph: brace, swell the sac, then loose */
+      if (
+        !this.told &&
+        this.spawned &&
+        this.atkT <= 0 &&
+        dist < this.attackRange &&
+        dist > 2
+      ) {
+        this.told = true;
+        this.tellT = 0.42;
+        api.sfxCue("warn");
       }
-      if (dist < 9) {
-        mx = -nx;
-        mz = -nz;
-      } else if (dist > 19) {
+      if (this.told) {
+        this.tellT -= dt;
+      } else {
+        this.strafeT += dt;
+        if (this.strafeT > 2.4) {
+          this.strafeT = 0;
+          this.strafeDir *= -1;
+        }
+        if (dist < 9) {
+          mx = -nx;
+          mz = -nz;
+        } else if (dist > 19) {
+          mx = nx;
+          mz = nz;
+        } else {
+          mx = -nz * this.strafeDir;
+          mz = nx * this.strafeDir;
+        }
+      }
+    } else if (this.kind === "goliath") {
+      /* siege charge: roar + crouch, then dash */
+      this.chargeCd -= dt;
+      if (
+        this.chargeState === 0 &&
+        this.spawned &&
+        this.chargeCd <= 0 &&
+        dist > 6 &&
+        dist < 27
+      ) {
+        this.chargeState = 1;
+        this.chargeT = 0.55;
+        api.sfxCue("roar");
+      }
+      if (this.chargeState === 1) {
+        this.chargeT -= dt; /* rooted while winding up */
+      } else if (this.chargeState === 2) {
+        this.chargeT -= dt;
+        mx = this.chargeDir.x * 4.3;
+        mz = this.chargeDir.z * 4.3;
+      } else if (dist > this.attackRange * 0.8) {
         mx = nx;
         mz = nz;
-      } else {
-        mx = -nz * this.strafeDir;
-        mz = nx * this.strafeDir;
       }
     } else if (dist > this.attackRange * 0.8) {
       mx = nx;
@@ -466,21 +560,43 @@ export class Enemy {
 
     /* attacks */
     this.atkT -= dt;
-    if (this.spawned && this.atkT <= 0) {
-      if (this.ranged) {
-        if (dist < this.attackRange && dist > 2) {
+    if (this.ranged) {
+      if (this.told && this.tellT <= 0) {
+        this.told = false;
+        this.atkT = this.attackDelay;
+        tmpV.copy(p);
+        tmpV.y += 1.2;
+        const dir = new THREE.Vector3(dx, 0, dz).normalize();
+        api.spit(tmpV, dir);
+      }
+    } else if (this.kind === "goliath") {
+      if (this.chargeState === 1 && this.chargeT <= 0) {
+        this.chargeState = 2;
+        this.chargeT = 0.62;
+        this.chargeDir.set(nx, 0, nz);
+        this.lunge = 0.6;
+      } else if (this.chargeState === 2) {
+        if (dist < this.radius + 1.05) {
+          api.damagePlayer(this.dmg * 1.15);
+          api.screenShake(0.85);
+          this.chargeState = 0;
+          this.chargeCd = 6.5;
+          this.lunge = 1;
           this.atkT = this.attackDelay;
-          tmpV.copy(p);
-          tmpV.y += 1.2;
-          const dir = new THREE.Vector3(dx, 0, dz).normalize();
-          api.spit(tmpV, dir);
+        } else if (this.chargeT <= 0) {
+          this.chargeState = 0;
+          this.chargeCd = 5 + Math.random() * 2.5;
         }
-      } else if (dist < this.attackRange) {
+      } else if (this.spawned && this.atkT <= 0 && dist < this.attackRange) {
         this.atkT = this.attackDelay;
         this.lunge = 1;
         api.damagePlayer(this.dmg);
-        if (this.kind === "goliath") api.screenShake(0.6);
+        api.screenShake(0.6);
       }
+    } else if (this.spawned && this.atkT <= 0 && dist < this.attackRange) {
+      this.atkT = this.attackDelay;
+      this.lunge = 1;
+      api.damagePlayer(this.dmg);
     }
 
     /* animation */
@@ -488,9 +604,13 @@ export class Enemy {
     this.lunge = Math.max(0, this.lunge - dt * 4);
     this.landSquash = Math.max(0, this.landSquash - dt * 4.5);
     const lungeScale = 1 + this.lunge * 0.22 + this.landSquash * 0.3;
+    const crouch =
+      this.kind === "goliath" && this.chargeState === 1
+        ? (1 - this.chargeT / 0.55) * 0.16
+        : 0;
     this.group.scale.set(
       lungeScale,
-      Math.max(0.35, 1 - this.lunge * 0.12 - this.landSquash * 0.32),
+      Math.max(0.35, 1 - this.lunge * 0.12 - this.landSquash * 0.32 - crouch),
       lungeScale
     );
 
@@ -506,23 +626,40 @@ export class Enemy {
       if (this.jawL) this.jawL.rotation.z = jaw;
       if (this.jawR) this.jawR.rotation.z = -jaw;
     } else if (this.kind === "spitter") {
+      const charge = this.told ? 1 - Math.max(0, this.tellT) / 0.42 : 0;
       p.y = this.baseY + Math.sin(api.time * 2.2 + this.phase) * 0.28;
       this.group.rotation.z = Math.sin(api.time * 1.7 + this.phase) * 0.1;
+      this.group.rotation.x = -charge * 0.38;
       for (const m of this.glowMats)
-        m.emissiveIntensity = 0.8 + Math.sin(api.time * 5 + this.phase) * 0.35;
+        m.emissiveIntensity =
+          0.8 + Math.sin(api.time * 5 + this.phase) * 0.35 + charge * 2.4;
       if (this.sacMesh) {
-        const pulse = 1 + Math.sin(api.time * 5 + this.phase) * 0.14;
+        const pulse =
+          1 + Math.sin(api.time * 5 + this.phase) * 0.14 + charge * 0.85;
         this.sacMesh.scale.setScalar(pulse);
       }
     } else {
-      p.y = Math.abs(Math.sin(this.phase * 1.3)) * 0.14;
-      this.group.rotation.z = Math.sin(this.phase * 1.3) * 0.05;
+      const dash = this.chargeState === 2 ? 1 : 0;
+      p.y = Math.abs(Math.sin(this.phase * 1.3)) * 0.14 * (1 - dash);
+      this.group.rotation.z =
+        Math.sin(this.phase * 1.3) * 0.05 + (this.chargeState === 1 ? 0.1 : 0);
+      this.group.rotation.x = dash * 0.24;
       const sw = this.moveAmt > 0 ? 1 : 0.3;
       if (this.armL) this.armL.rotation.x = Math.sin(this.phase * 1.6) * 0.3 * sw - this.lunge * 0.9;
       if (this.armR) this.armR.rotation.x = Math.sin(this.phase * 1.6 + Math.PI) * 0.3 * sw - this.lunge * 0.9;
       for (const m of this.glowMats)
         m.emissiveIntensity = 0.9 + Math.sin(api.time * 4 + this.phase) * 0.3;
     }
+
+    /* floating vitals bar */
+    const ratio = Math.max(0, this.hp / this.maxHp);
+    if (ratio < 0.995 && !this.dying) {
+      this.bar.visible = true;
+      this.bar.scale.set(Math.max(0.05, this.barW * ratio), 0.24, 1);
+      this.barMat.color.setHex(
+        ratio > 0.5 ? 0x7dff3f : ratio > 0.25 ? 0xffd24a : 0xff4a3a
+      );
+    } else this.bar.visible = false;
 
     /* hit flash decay */
     this.flash = Math.max(0, this.flash - dt * 6);

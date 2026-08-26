@@ -503,6 +503,15 @@ export const TEX = {
     ctx.fillRect(6, s - 8, s - 12, 2);
   }, false),
 
+  /* enemy vitals bar (fill portion, tinted per-material) */
+  hpBar: makeTex(16, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    ctx.fillStyle = "#0a0f0a";
+    ctx.fillRect(0, 6, s, 4);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(1, 7, s - 2, 2);
+  }, false),
+
   /* sailcloth for windmill */
   sail: makeTex(32, (ctx, s) => {
     grayscaleBase(ctx, s, "#b8ad8e");

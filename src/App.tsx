@@ -21,6 +21,9 @@ const DEFAULT_HUD: HudState = {
   score: 0,
   kills: 0,
   intermission: true,
+  bloom: 0,
+  streak: 0,
+  streakMult: 1,
 };
 
 /* ---------- inline iconography ---------- */
@@ -64,7 +67,11 @@ export default function App() {
   const [state, setState] = useState<GameState>("title");
   const [hud, setHud] = useState<HudState>(DEFAULT_HUD);
   const [banner, setBanner] = useState<{ t: string; s: string; key: number } | null>(null);
-  const [hitmark, setHitmark] = useState<{ kill: boolean; key: number } | null>(null);
+  const [hitmark, setHitmark] = useState<{
+    kill: boolean;
+    crit: boolean;
+    key: number;
+  } | null>(null);
   const [hurtKey, setHurtKey] = useState(0);
   const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
   const [stats, setStats] = useState<FinalStats | null>(null);
@@ -82,8 +89,8 @@ export default function App() {
       },
       onBanner: (t, s) =>
         setBanner({ t, s, key: ++keyCounter.current }),
-      onHitmarker: (kill) =>
-        setHitmark({ kill, key: ++keyCounter.current }),
+      onHitmarker: (kill, crit) =>
+        setHitmark({ kill, crit, key: ++keyCounter.current }),
       onHurt: () => setHurtKey(++keyCounter.current),
       onToast: (text) => setToast({ text, key: ++keyCounter.current }),
     });
@@ -103,7 +110,15 @@ export default function App() {
         <div className="hud-flicker pointer-events-none absolute inset-0 z-20">
           {/* crosshair */}
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-            <svg width="34" height="34" viewBox="0 0 34 34">
+            <svg
+              width="34"
+              height="34"
+              viewBox="0 0 34 34"
+              style={{
+                transform: `scale(${1 + hud.bloom * 0.85})`,
+                transition: "transform 60ms linear",
+              }}
+            >
               <g stroke="#d8a648" strokeWidth="2" opacity="0.9">
                 <line x1="17" y1="4" x2="17" y2="12" />
                 <line x1="17" y1="22" x2="17" y2="30" />
@@ -118,13 +133,35 @@ export default function App() {
                 className="hitmark-pop absolute left-1/2 top-1/2 -ml-[9px] -mt-[9px]"
               >
                 <svg width="18" height="18" viewBox="0 0 18 18">
-                  <g stroke={hitmark.kill ? "#ff4a2a" : "#ffffff"} strokeWidth="2.6">
+                  <g
+                    stroke={
+                      hitmark.crit
+                        ? "#ffe98a"
+                        : hitmark.kill
+                          ? "#ff4a2a"
+                          : "#ffffff"
+                    }
+                    strokeWidth={hitmark.crit ? 3.2 : 2.6}
+                  >
                     <line x1="2" y1="2" x2="7" y2="7" />
                     <line x1="16" y1="2" x2="11" y2="7" />
                     <line x1="2" y1="16" x2="7" y2="11" />
                     <line x1="16" y1="16" x2="11" y2="11" />
                   </g>
                 </svg>
+              </div>
+            )}
+            {hud.streak >= 2 && (
+              <div
+                key={`streak-${hud.streak}`}
+                className="toast-in absolute left-1/2 top-9 -translate-x-1/2 whitespace-nowrap text-center"
+              >
+                <span className="crt-text font-display text-[15px] tracking-[0.18em] text-ichor">
+                  FUSILLADE ×{hud.streak}
+                </span>
+                <span className="ml-2 text-[11px] font-bold tracking-[0.2em] text-brass">
+                  BOUNTY ×{hud.streakMult.toFixed(2)}
+                </span>
               </div>
             )}
           </div>
@@ -358,6 +395,10 @@ export default function App() {
                     <Kbd>R</Kbd>
                   </div>
                   <div className="flex items-center justify-between gap-2">
+                    <span>BAYONET LUNGE</span>
+                    <Kbd>RMB</Kbd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
                     <span>ARMS 1–3 / WHEEL</span>
                     <span className="space-x-1">
                       <Kbd>1</Kbd>
@@ -430,7 +471,8 @@ export default function App() {
             </div>
             <div className="mt-6 text-[11px] leading-relaxed text-parch/50">
               <Kbd>W</Kbd> <Kbd>A</Kbd> <Kbd>S</Kbd> <Kbd>D</Kbd> move ·{" "}
-              <Kbd>R</Kbd> reload · <Kbd>1-3</Kbd> arms · <Kbd>ESC</Kbd> pause
+              <Kbd>R</Kbd> reload · <Kbd>RMB</Kbd> bayonet · <Kbd>1-3</Kbd> arms ·{" "}
+              <Kbd>ESC</Kbd> pause
             </div>
           </div>
         </div>

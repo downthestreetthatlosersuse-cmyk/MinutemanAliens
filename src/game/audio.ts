@@ -216,6 +216,34 @@ export class SFX {
     this.noise(0.12, 500, 90, 0.3);
   }
 
+  /* ------- combat extras ------- */
+  bayonet(): void {
+    this.noise(0.16, 3600, 700, 0.3, "highpass");
+    this.tone("triangle", 300, 130, 0.12, 0.3);
+  }
+  bayonetHit(): void {
+    this.tone("square", 190, 70, 0.14, 0.5);
+    this.noise(0.1, 1200, 250, 0.35);
+  }
+  crit(): void {
+    this.tone("square", 1500, 1500, 0.05, 0.24);
+    this.tone("square", 2100, 2100, 0.08, 0.2, 0.045);
+  }
+  spitWarn(): void {
+    this.tone("sawtooth", 700, 1400, 0.3, 0.1);
+    this.tone("sine", 350, 700, 0.3, 0.08);
+  }
+  roar(): void {
+    this.tone("sawtooth", 90, 42, 0.55, 0.5);
+    this.tone("square", 58, 30, 0.6, 0.4);
+    this.noise(0.4, 300, 70, 0.3);
+  }
+  chime(step: number): void {
+    const f = 660 + step * 110;
+    this.tone("square", f, f, 0.08, 0.2);
+    this.tone("square", f * 1.5, f * 1.5, 0.12, 0.18, 0.07);
+  }
+
   /* ------- ambience ------- */
   startAmbient(): void {
     const ctx = this.ctx;
