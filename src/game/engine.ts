@@ -1,0 +1,1076 @@
+import * as THREE from "three";
+import { buildWorld, collideCircle, hitsObstacle, type WorldRefs } from "./world";
+import { WEAPONS, buildViewmodel, type Viewmodel, type WeaponDef } from "./weapons";
+import { Enemy, makeEnemy, type EnemyApi, type EnemyKind } from "./enemies";
+import { Particles } from "./particles";
+import { SFX } from "./audio";
+import { snapUniform } from "./psx";
+
+export type GameState = "title" | "playing" | "paused" | "gameover";
+
+export interface HudState {
+  hp: number;
+  maxHp: number;
+  slot: number;
+  weaponName: string;
+  ammo: number;
+  magSize: number;
+  reserve: number;
+  reloading: boolean;
+  unlocked: boolean[];
+  wave: number;
+  remaining: number;
+  score: number;
+  kills: number;
+  intermission: boolean;
+}
+
+export interface FinalStats {
+  score: number;
+  kills: number;
+  wave: number;
+  accuracy: number;
+  time: number;
+}
+
+export interface GameHooks {
+  onHud: (h: HudState) => void;
+  onState: (s: GameState) => void;
+  onBanner: (title: string, sub: string) => void;
+  onHitmarker: (kill: boolean) => void;
+  onHurt: () => void;
+  onToast: (text: string) => void;
+}
+
+interface Projectile {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  kind: "mortar" | "plasma";
+  life: number;
+  dmg: number;
+}
+
+interface Pickup {
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  kind: "health" | "powder";
+  t: number;
+}
+
+const WAVE_SUBS = [
+  "THEY COME FROM THE RIFTS",
+  "HOLD THE LINE, MINUTEMAN",
+  "NO QUARTER ON THE GREEN",
+  "POWDER, BALL AND GLORY",
+  "THE SKY IS TEARING OPEN",
+];
+
+const tmpV1 = new THREE.Vector3();
+const tmpV2 = new THREE.Vector3();
+const tmpV3 = new THREE.Vector3();
+
+export class Game {
+  private canvas: HTMLCanvasElement;
+  private hooks: GameHooks;
+  private sfx = new SFX();
+
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private yaw = new THREE.Group();
+  private pitch = new THREE.Group();
+  private world: WorldRefs;
+  private particles: Particles;
+
+  private viewmodels: Viewmodel[];
+  private flashGroup = new THREE.Group();
+  private muzzleLight: THREE.PointLight;
+  private explosionLight: THREE.PointLight;
+
+  private enemies: Enemy[] = [];
+  private projectiles: Projectile[] = [];
+  private pickups: Pickup[] = [];
+
+  state: GameState = "title";
+
+  /* player */
+  private hp = 100;
+  private vel = new THREE.Vector3();
+  private vy = 0;
+  private onGround = true;
+  private walkT = 0;
+  private stepAcc = 0;
+  private shake = 0;
+  private kick = 0;
+  private recoil = 0;
+  private flashT = 0;
+
+  /* weapons */
+  private slot = 0;
+  private ammoArr = WEAPONS.map((w) => ({ ammo: w.mag, reserve: w.reserveStart }));
+  private unlocked = WEAPONS.map((w) => w.unlockWave <= 1);
+  private reloading = false;
+  private reloadT = 0;
+  private reloadSnd = false;
+  private cooldown = 0;
+
+  /* waves / score */
+  private wave = 0;
+  private spawnQueue = 0;
+  private spawnT = 0;
+  private spawnInterval = 1.4;
+  private intermission = true;
+  private interT = 2.2;
+  private score = 0;
+  private kills = 0;
+  private shots = 0;
+  private hits = 0;
+
+  /* timing */
+  private time = 0;
+  private playT = 0;
+  private attractT = 0;
+  private hudT = 0;
+  private raf = 0;
+  private lastT = 0;
+
+  private keys = new Set<string>();
+  private mouseDown = false;
+  private raycaster = new THREE.Raycaster();
+  private portalBase: THREE.Color[];
+
+  private boundKeyDown = (e: KeyboardEvent) => this.onKeyDown(e);
+  private boundKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
+  private boundMouseMove = (e: MouseEvent) => this.onMouseMove(e);
+  private boundMouseDown = (e: MouseEvent) => this.onMouseDown(e);
+  private boundMouseUp = () => (this.mouseDown = false);
+  private boundWheel = (e: WheelEvent) => this.onWheel(e);
+  private boundLock = () => this.onLockChange();
+  private boundResize = () => this.resize();
+  private boundCtx = (e: Event) => e.preventDefault();
+  private boundBlur = () => {
+    this.keys.clear();
+    this.mouseDown = false;
+  };
+
+  constructor(canvas: HTMLCanvasElement, hooks: GameHooks) {
+    this.canvas = canvas;
+    this.hooks = hooks;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: "high-performance",
+    });
+    this.renderer.setPixelRatio(1);
+    this.renderer.toneMapping = THREE.NoToneMapping;
+
+    this.camera = new THREE.PerspectiveCamera(74, 16 / 9, 0.08, 420);
+    this.yaw.add(this.pitch);
+    this.pitch.add(this.camera);
+    this.scene.add(this.yaw);
+    this.yaw.position.set(0, 1.7, 14);
+
+    this.world = buildWorld(this.scene);
+    this.particles = new Particles(this.scene);
+    this.portalBase = this.world.portalMats.map((m) => m.color.clone());
+
+    /* viewmodels + muzzle hardware */
+    this.viewmodels = WEAPONS.map((w) => {
+      const vm = buildViewmodel(w.id);
+      this.camera.add(vm.group);
+      return vm;
+    });
+    this.setViewmodelVisible();
+
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xffd9a0,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+    });
+    const fp1 = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), flashMat);
+    const fp2 = fp1.clone();
+    fp2.rotation.y = Math.PI / 2;
+    this.flashGroup.add(fp1, fp2);
+    this.flashGroup.visible = false;
+
+    this.muzzleLight = new THREE.PointLight(0xffb158, 0, 16, 2);
+    this.muzzleLight.position.set(0.34, -0.2, -1);
+    this.camera.add(this.muzzleLight);
+
+    this.explosionLight = new THREE.PointLight(0xffa050, 0, 36, 2);
+    this.explosionLight.position.set(0, 2, 0);
+    this.scene.add(this.explosionLight);
+
+    /* ambient critters for the attract screen */
+    this.spawnDecor();
+
+    window.addEventListener("keydown", this.boundKeyDown);
+    window.addEventListener("keyup", this.boundKeyUp);
+    window.addEventListener("mousemove", this.boundMouseMove);
+    canvas.addEventListener("mousedown", this.boundMouseDown);
+    window.addEventListener("mouseup", this.boundMouseUp);
+    canvas.addEventListener("wheel", this.boundWheel, { passive: true });
+    canvas.addEventListener("contextmenu", this.boundCtx);
+    document.addEventListener("pointerlockchange", this.boundLock);
+    window.addEventListener("resize", this.boundResize);
+    window.addEventListener("blur", this.boundBlur);
+
+    this.resize();
+    this.pushHud();
+    this.lastT = performance.now();
+    const loop = (t: number) => {
+      this.raf = requestAnimationFrame(loop);
+      this.tick(t);
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  /* ============================== lifecycle ============================== */
+
+  startGame(): void {
+    this.clearCombat();
+    this.hp = 100;
+    this.score = 0;
+    this.kills = 0;
+    this.shots = 0;
+    this.hits = 0;
+    this.playT = 0;
+    this.wave = 0;
+    this.slot = 0;
+    this.ammoArr = WEAPONS.map((w) => ({ ammo: w.mag, reserve: w.reserveStart }));
+    this.unlocked = WEAPONS.map((w) => w.unlockWave <= 1);
+    this.reloading = false;
+    this.cooldown = 0;
+    this.intermission = true;
+    this.interT = 2.0;
+    this.spawnQueue = 0;
+    this.shake = 0;
+    this.kick = 0;
+    this.vel.set(0, 0, 0);
+    this.vy = 0;
+    this.yaw.position.set(0, 1.7, 14);
+    this.yaw.rotation.set(0, 0, 0);
+    this.pitch.rotation.set(0, 0, 0);
+    this.setViewmodelVisible();
+    this.setState("playing");
+    this.sfx.ensure();
+    this.sfx.startAmbient();
+    this.lockPointer();
+    this.pushHud();
+  }
+
+  resumeGame(): void {
+    if (this.state !== "paused") return;
+    this.sfx.ensure();
+    this.lockPointer();
+  }
+
+  quitToTitle(): void {
+    this.clearCombat();
+    this.spawnDecor();
+    this.sfx.stopAmbient();
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.setState("title");
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("keydown", this.boundKeyDown);
+    window.removeEventListener("keyup", this.boundKeyUp);
+    window.removeEventListener("mousemove", this.boundMouseMove);
+    this.canvas.removeEventListener("mousedown", this.boundMouseDown);
+    window.removeEventListener("mouseup", this.boundMouseUp);
+    this.canvas.removeEventListener("wheel", this.boundWheel);
+    this.canvas.removeEventListener("contextmenu", this.boundCtx);
+    document.removeEventListener("pointerlockchange", this.boundLock);
+    window.removeEventListener("resize", this.boundResize);
+    window.removeEventListener("blur", this.boundBlur);
+    this.sfx.stopAmbient();
+    this.renderer.dispose();
+  }
+
+  getFinalStats(): FinalStats {
+    return {
+      score: this.score,
+      kills: this.kills,
+      wave: this.wave,
+      accuracy: this.shots > 0 ? Math.round((this.hits / this.shots) * 100) : 0,
+      time: Math.floor(this.playT),
+    };
+  }
+
+  private setState(s: GameState): void {
+    this.state = s;
+    this.hooks.onState(s);
+  }
+
+  private lockPointer(): void {
+    try {
+      const r = this.canvas.requestPointerLock() as unknown as
+        | Promise<void>
+        | undefined;
+      if (r && typeof r.catch === "function") r.catch(() => undefined);
+    } catch {
+      /* pointer lock unavailable */
+    }
+  }
+
+  private clearCombat(): void {
+    for (const e of this.enemies) this.scene.remove(e.group);
+    this.enemies = [];
+    for (const p of this.projectiles) this.scene.remove(p.mesh);
+    this.projectiles = [];
+    for (const p of this.pickups) this.scene.remove(p.group);
+    this.pickups = [];
+  }
+
+  private spawnDecor(): void {
+    const spots: [EnemyKind, number, number][] = [
+      ["ravager", -8, -6],
+      ["ravager", 10, 4],
+      ["spitter", -14, 8],
+      ["goliath", 6, -12],
+    ];
+    for (const [k, x, z] of spots) {
+      const e = makeEnemy(k, new THREE.Vector3(x, 0, z), 1);
+      e.spawned = true;
+      e.group.scale.setScalar(1);
+      this.enemies.push(e);
+      this.scene.add(e.group);
+    }
+  }
+
+  /* ============================== input ============================== */
+
+  private onLockChange(): void {
+    const locked = document.pointerLockElement === this.canvas;
+    if (!locked && this.state === "playing") {
+      this.setState("paused");
+    } else if (locked && this.state === "paused") {
+      this.setState("playing");
+      this.lastT = performance.now();
+    }
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code))
+      e.preventDefault();
+    this.keys.add(e.code);
+    if (this.state !== "playing") return;
+    if (e.code === "KeyR") this.startReload();
+    if (e.code === "Digit1") this.switchSlot(0);
+    if (e.code === "Digit2") this.switchSlot(1);
+    if (e.code === "Digit3") this.switchSlot(2);
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    if (e.button !== 0) return;
+    if (this.state !== "playing" || document.pointerLockElement !== this.canvas) return;
+    this.mouseDown = true;
+    if (!WEAPONS[this.slot].auto) this.tryFire();
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    if (this.state !== "playing" || document.pointerLockElement !== this.canvas) return;
+    this.yaw.rotation.y -= e.movementX * 0.0021;
+    this.pitch.rotation.x = THREE.MathUtils.clamp(
+      this.pitch.rotation.x - e.movementY * 0.0021,
+      -1.45,
+      1.45
+    );
+  }
+
+  private onWheel(e: WheelEvent): void {
+    if (this.state !== "playing") return;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    for (let i = 1; i <= WEAPONS.length; i++) {
+      const s = (this.slot + dir * i + WEAPONS.length * 3) % WEAPONS.length;
+      if (this.unlocked[s]) {
+        this.switchSlot(s);
+        return;
+      }
+    }
+  }
+
+  private switchSlot(i: number): void {
+    if (i === this.slot) return;
+    if (!this.unlocked[i]) {
+      this.sfx.empty();
+      this.hooks.onToast(`LOCKED — SURVIVE TO WAVE ${WEAPONS[i].unlockWave}`);
+      return;
+    }
+    this.slot = i;
+    this.reloading = false;
+    this.cooldown = Math.max(this.cooldown, 0.18);
+    this.setViewmodelVisible();
+    this.sfx.ui();
+    this.pushHud();
+  }
+
+  private setViewmodelVisible(): void {
+    this.viewmodels.forEach((vm, i) => (vm.group.visible = i === this.slot));
+  }
+
+  /* ============================== combat ============================== */
+
+  private startReload(): void {
+    const def = WEAPONS[this.slot];
+    const a = this.ammoArr[this.slot];
+    if (this.reloading || a.ammo >= def.mag || a.reserve <= 0) return;
+    this.reloading = true;
+    this.reloadT = def.reloadTime;
+    this.reloadSnd = false;
+    this.sfx.reload(0);
+  }
+
+  private tryFire(): void {
+    const def = WEAPONS[this.slot];
+    const a = this.ammoArr[this.slot];
+    if (this.reloading || this.cooldown > 0) return;
+    if (a.ammo <= 0) {
+      this.sfx.empty();
+      this.cooldown = 0.28;
+      if (a.reserve > 0) this.startReload();
+      this.pushHud();
+      return;
+    }
+    a.ammo--;
+    this.shots++;
+    this.cooldown = def.fireDelay;
+    this.recoil = 1;
+    this.kick = Math.min(0.1, this.kick + def.kick);
+    this.flashT = 0.055;
+    this.flashGroup.visible = true;
+    this.flashGroup.scale.setScalar(0.75 + Math.random() * 0.6);
+    this.flashGroup.rotation.z = Math.random() * Math.PI;
+    const vm = this.viewmodels[this.slot];
+    vm.muzzle.add(this.flashGroup);
+    this.muzzleLight.intensity = 50;
+    if (def.id === "musket") this.sfx.musket();
+    else if (def.id === "repeater") this.sfx.repeater();
+    else this.sfx.mortarFire();
+
+    /* smoke puff at the muzzle */
+    vm.muzzle.getWorldPosition(tmpV1);
+    this.particles.burst(tmpV1, {
+      count: 4,
+      colors: [0x9aa5a0, 0x6d7672, 0xc9cfc9],
+      speed: 1.2,
+      size: 0.1,
+      life: 0.7,
+      grav: -1.5,
+      drag: 3,
+      up: 0.3,
+    });
+
+    if (def.projectile) {
+      this.spawnMortar(def);
+    } else {
+      this.hitscan(def);
+    }
+    this.pushHud();
+  }
+
+  private hitscan(def: WeaponDef): void {
+    this.camera.getWorldPosition(tmpV1);
+    this.camera.getWorldDirection(tmpV2);
+    tmpV3.set(
+      (Math.random() - 0.5) * def.spread,
+      (Math.random() - 0.5) * def.spread,
+      0
+    )
+      .applyQuaternion(this.camera.quaternion)
+      .add(tmpV2)
+      .normalize();
+    this.raycaster.set(tmpV1, tmpV3);
+    this.raycaster.far = 220;
+    const targets: THREE.Object3D[] = [];
+    for (const e of this.enemies) if (e.spawned && !e.dead) targets.push(...e.hitMeshes);
+    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    if (!hit) return;
+    const enemy = (hit.object.userData.enemy as Enemy | undefined);
+    if (!enemy || enemy.dead) return;
+    this.hits++;
+    enemy.takeDamage(def.damage);
+    this.sfx.alienHit();
+    this.particles.burst(hit.point, {
+      count: 10,
+      colors: [0x7dff3f, 0x4fae35, 0xb6ff7a],
+      speed: 5,
+      size: 0.11,
+      life: 0.5,
+      grav: 16,
+      up: 0.5,
+    });
+    if (enemy.hp <= 0) {
+      this.killEnemy(enemy);
+      this.hooks.onHitmarker(true);
+      this.sfx.hitmark(true);
+    } else {
+      this.hooks.onHitmarker(false);
+      this.sfx.hitmark(false);
+    }
+  }
+
+  private spawnMortar(def: WeaponDef): void {
+    const vm = this.viewmodels[this.slot];
+    vm.muzzle.getWorldPosition(tmpV1);
+    this.camera.getWorldDirection(tmpV2);
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 6, 5),
+      new THREE.MeshBasicMaterial({ color: 0xffc26a, fog: false })
+    );
+    mesh.position.copy(tmpV1);
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      pos: tmpV1.clone(),
+      vel: tmpV2.clone().multiplyScalar(27),
+      kind: "mortar",
+      life: 4,
+      dmg: def.damage,
+    });
+  }
+
+  spawnPlasma(from: THREE.Vector3, dir: THREE.Vector3): void {
+    if (this.state !== "playing") return;
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 6, 5),
+      new THREE.MeshBasicMaterial({
+        color: 0x46ffb0,
+        fog: false,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.95,
+      })
+    );
+    mesh.position.copy(from);
+    this.scene.add(mesh);
+    const aim = dir.clone();
+    /* slight lead toward player head */
+    tmpV1.copy(this.yaw.position).sub(from);
+    tmpV1.y += 0.2;
+    if (tmpV1.length() > 0.01) aim.lerp(tmpV1.normalize(), 0.75).normalize();
+    this.projectiles.push({
+      mesh,
+      pos: from.clone(),
+      vel: aim.multiplyScalar(16.5),
+      kind: "plasma",
+      life: 5,
+      dmg: 9 + this.wave * 0.8,
+    });
+    this.sfx.spit();
+    this.particles.burst(from, {
+      count: 5,
+      colors: [0x46ffb0, 0x6effc0],
+      speed: 2.5,
+      size: 0.08,
+      life: 0.3,
+      grav: 0,
+      up: 0,
+    });
+  }
+
+  private explode(p: Projectile): void {
+    this.scene.remove(p.mesh);
+    if (p.kind === "mortar") {
+      this.sfx.explosion();
+      this.explosionLight.position.copy(p.pos);
+      this.explosionLight.intensity = 110;
+      this.shake = Math.min(1.3, this.shake + 0.75);
+      this.particles.burst(p.pos, {
+        count: 26,
+        colors: [0xffa050, 0xffd27a, 0x5a5148, 0xff6a30],
+        speed: 11,
+        size: 0.2,
+        life: 0.8,
+        grav: 10,
+        up: 0.7,
+      });
+      const R = 5.6;
+      for (const e of [...this.enemies]) {
+        if (!e.spawned || e.dead) continue;
+        const d = e.group.position.distanceTo(p.pos);
+        if (d < R + e.radius) {
+          const fall = 1 - (d / (R + e.radius)) * 0.55;
+          e.takeDamage(p.dmg * Math.max(0.25, fall));
+          if (e.hp <= 0) {
+            this.killEnemy(e);
+          } else {
+            this.sfx.alienHit();
+          }
+        }
+      }
+    } else {
+      this.particles.burst(p.pos, {
+        count: 8,
+        colors: [0x46ffb0, 0x2f9e74],
+        speed: 3.5,
+        size: 0.09,
+        life: 0.35,
+        grav: 4,
+        up: 0.3,
+      });
+    }
+  }
+
+  private killEnemy(e: Enemy): void {
+    if (e.dead) return;
+    e.dead = true;
+    this.score += e.score;
+    this.kills++;
+    this.sfx.alienDie();
+    const pos = e.group.position;
+    pos.y += this.kind_height(e.kind) * 0.5;
+    this.particles.burst(pos, {
+      count: 22,
+      colors: [0x7dff3f, 0x4fae35, 0x2c6a1e, 0xb6ff7a],
+      speed: 7.5,
+      size: 0.16,
+      life: 0.8,
+      grav: 14,
+      up: 0.7,
+    });
+    this.scene.remove(e.group);
+    this.enemies.splice(this.enemies.indexOf(e), 1);
+
+    const roll = Math.random();
+    if (roll < 0.15) this.spawnPickup("health", e.group.position);
+    else if (roll < 0.36) this.spawnPickup("powder", e.group.position);
+    this.pushHud();
+  }
+
+  private kind_height(k: EnemyKind): number {
+    return k === "goliath" ? 3.4 : k === "spitter" ? 1.4 : 0.8;
+  }
+
+  private damagePlayer(d: number): void {
+    if (this.state !== "playing") return;
+    this.hp = Math.max(0, this.hp - d);
+    this.shake = Math.min(1.3, this.shake + 0.45);
+    this.hooks.onHurt();
+    this.sfx.hurt();
+    this.pushHud();
+    if (this.hp <= 0) {
+      this.sfx.stopAmbient();
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+      this.setState("gameover");
+    }
+  }
+
+  /* ============================== pickups ============================== */
+
+  private spawnPickup(kind: "health" | "powder", at: THREE.Vector3): void {
+    if (this.pickups.length > 8) {
+      const old = this.pickups.shift();
+      if (old) this.scene.remove(old.group);
+    }
+    const group = new THREE.Group();
+    if (kind === "health") {
+      const flask = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.26, 0.5, 6),
+        new THREE.MeshLambertMaterial({ color: 0xd03030, flatShading: true })
+      );
+      const cork = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.09, 0.12, 5),
+        new THREE.MeshLambertMaterial({ color: 0x8a6a2e, flatShading: true })
+      );
+      cork.position.y = 0.3;
+      group.add(flask, cork);
+    } else {
+      const keg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.28, 0.44, 7),
+        new THREE.MeshLambertMaterial({ color: 0x6b4426, flatShading: true })
+      );
+      keg.rotation.z = Math.PI / 2;
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.3, 0.3, 0.1, 7),
+        new THREE.MeshLambertMaterial({ color: 0xc9a24b, flatShading: true })
+      );
+      band.rotation.z = Math.PI / 2;
+      group.add(keg, band);
+    }
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.6, 0.06, 5, 14),
+      new THREE.MeshBasicMaterial({
+        color: kind === "health" ? 0xff5a4a : 0xffd27a,
+        transparent: true,
+        opacity: 0.7,
+        fog: false,
+      })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -0.55;
+    group.add(ring);
+    group.position.set(at.x, 0.8, at.z);
+    this.scene.add(group);
+    this.pickups.push({ group, ring, kind, t: Math.random() * 10 });
+  }
+
+  /* ============================== waves ============================== */
+
+  private beginWave(n: number): void {
+    this.wave = n;
+    this.intermission = false;
+    this.spawnQueue = Math.min(42, 5 + n * 3);
+    this.spawnInterval = Math.max(0.45, 1.5 - n * 0.1);
+    this.spawnT = 1.1;
+    this.hooks.onBanner(`WAVE ${n}`, WAVE_SUBS[(n - 1) % WAVE_SUBS.length]);
+    this.sfx.horn();
+    for (let i = 0; i < WEAPONS.length; i++) {
+      if (WEAPONS[i].unlockWave === n && !this.unlocked[i]) {
+        this.unlocked[i] = true;
+        this.hooks.onToast(`ARSENAL EXPANDED — ${WEAPONS[i].name} [${i + 1}]`);
+        this.sfx.unlock();
+      }
+    }
+    this.pushHud();
+  }
+
+  private waveCleared(): void {
+    const bonus = this.wave * 50;
+    this.score += bonus;
+    this.hp = Math.min(100, this.hp + 15);
+    this.intermission = true;
+    this.interT = 4;
+    this.hooks.onBanner("WAVE CLEARED", `+${bonus} SUPPLY BONUS — VITALS PATCHED`);
+    this.sfx.unlock();
+    this.pushHud();
+  }
+
+  private spawnOne(): void {
+    const portal =
+      this.world.portals[(Math.random() * this.world.portals.length) | 0];
+    const w = this.wave;
+    let kind: EnemyKind = "ravager";
+    const r = Math.random();
+    if (w >= 3 && r < Math.min(0.3, 0.1 + w * 0.015)) kind = "goliath";
+    else if (w >= 2 && r < 0.45) kind = "spitter";
+    const pos = new THREE.Vector3(
+      portal.x + (Math.random() - 0.5) * 4,
+      0,
+      portal.z + (Math.random() - 0.5) * 4
+    );
+    const e = makeEnemy(kind, pos, w);
+    this.enemies.push(e);
+    this.scene.add(e.group);
+    this.spawnQueue--;
+    this.particles.burst(pos.clone().setY(1.2), {
+      count: 12,
+      colors: [0x5dff45, 0x7dff3f, 0x2f9e74],
+      speed: 4,
+      size: 0.12,
+      life: 0.5,
+      grav: -2,
+      up: 0.6,
+    });
+  }
+
+  /* ============================== frame ============================== */
+
+  private tick(t: number): void {
+    const dt = Math.min(0.05, (t - this.lastT) / 1000);
+    this.lastT = t;
+    this.time += dt;
+
+    this.animateWorld(dt);
+
+    if (this.state === "playing") this.updatePlaying(dt);
+    else if (this.state === "title") this.updateAttract(dt);
+
+    this.particles.update(dt);
+    this.explosionLight.intensity = Math.max(0, this.explosionLight.intensity - 320 * dt);
+    this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - 600 * dt);
+    if (this.flashT > 0) {
+      this.flashT -= dt;
+      if (this.flashT <= 0) this.flashGroup.visible = false;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private animateWorld(dt: number): void {
+    this.world.windmillBlades.rotation.z += dt * 0.9;
+    this.world.ship.rotation.y += dt * 0.06;
+    this.world.ship.position.y = 62 + Math.sin(this.time * 0.4) * 2.5;
+    for (let i = 0; i < this.world.shipMats.length; i++) {
+      const on = Math.floor(this.time * 2 + i) % 2 === 0;
+      this.world.shipMats[i].color.setHex(on ? 0xff4a2a : 0x3a120a);
+    }
+    for (let i = 0; i < this.world.portalMats.length; i++) {
+      const f = 0.62 + 0.38 * Math.sin(this.time * 3.1 + i * 2.1);
+      this.world.portalMats[i].color.copy(this.portalBase[i]).multiplyScalar(f);
+    }
+    for (let i = 0; i < this.world.lanternMats.length; i++) {
+      this.world.lanternMats[i].emissiveIntensity =
+        1.05 + Math.sin(this.time * 12.7 + i * 9.3) * 0.22 + (Math.random() - 0.5) * 0.12;
+    }
+  }
+
+  private updateAttract(dt: number): void {
+    this.attractT += dt;
+    const a = this.attractT * 0.11;
+    this.yaw.position.set(Math.cos(a) * 26, 7.5 + Math.sin(this.attractT * 0.05) * 2, Math.sin(a) * 26);
+    this.yaw.rotation.y = -a + Math.PI;
+    this.pitch.rotation.x = -0.22;
+    this.updateEnemies(dt);
+  }
+
+  private updatePlaying(dt: number): void {
+    this.playT += dt;
+
+    /* ---- movement ---- */
+    const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    const speed = sprint ? 11.5 : 7.5;
+    let fwd = 0;
+    let str = 0;
+    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) fwd += 1;
+    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) fwd -= 1;
+    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) str += 1;
+    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) str -= 1;
+    const sy = Math.sin(this.yaw.rotation.y);
+    const cy = Math.cos(this.yaw.rotation.y);
+    const wishX = (-sy * fwd + cy * str) * speed;
+    const wishZ = (-cy * fwd - sy * str) * speed;
+    const blend = 1 - Math.exp(-13 * dt);
+    this.vel.x += (wishX - this.vel.x) * blend;
+    this.vel.z += (wishZ - this.vel.z) * blend;
+
+    this.yaw.position.x += this.vel.x * dt;
+    this.yaw.position.z += this.vel.z * dt;
+
+    if ((this.keys.has("Space")) && this.onGround) {
+      this.vy = 8.4;
+      this.onGround = false;
+    }
+    this.vy -= 24 * dt;
+    this.yaw.position.y += this.vy * dt;
+    if (this.yaw.position.y <= 1.7) {
+      this.yaw.position.y = 1.7;
+      this.vy = 0;
+      this.onGround = true;
+    }
+
+    const resolved = collideCircle(
+      this.yaw.position.x,
+      this.yaw.position.z,
+      0.7,
+      this.world.obstacles
+    );
+    this.yaw.position.x = THREE.MathUtils.clamp(resolved.x, -93, 93);
+    this.yaw.position.z = THREE.MathUtils.clamp(resolved.z, -93, 93);
+
+    const hSpeed = Math.hypot(this.vel.x, this.vel.z);
+    const moving = hSpeed > 1.2 && this.onGround;
+    this.walkT += dt * (sprint ? 13 : 9.5) * Math.min(1, hSpeed / 7.5);
+    const bobAmp = moving ? 1 : 0;
+    this.camera.position.y = Math.sin(this.walkT) * 0.055 * bobAmp;
+    this.camera.position.x = Math.cos(this.walkT * 0.5) * 0.038 * bobAmp;
+
+    if (moving) {
+      this.stepAcc += hSpeed * dt;
+      if (this.stepAcc > 2.4) {
+        this.stepAcc = 0;
+        this.sfx.step();
+      }
+    }
+
+    /* ---- weapon timers ---- */
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    this.recoil = Math.max(0, this.recoil - dt * 9);
+    this.kick *= Math.exp(-10 * dt);
+    this.camera.rotation.x = this.kick;
+
+    if (this.reloading) {
+      const def = WEAPONS[this.slot];
+      this.reloadT -= dt;
+      if (!this.reloadSnd && this.reloadT < def.reloadTime * 0.45) {
+        this.reloadSnd = true;
+        this.sfx.reload(1);
+      }
+      if (this.reloadT <= 0) {
+        const a = this.ammoArr[this.slot];
+        const take = Math.min(def.mag - a.ammo, a.reserve);
+        a.ammo += take;
+        a.reserve -= take;
+        this.reloading = false;
+        this.sfx.reload(2);
+        this.pushHud();
+      }
+    }
+
+    if (this.mouseDown && WEAPONS[this.slot].auto) this.tryFire();
+
+    /* ---- viewmodel anim ---- */
+    const vm = this.viewmodels[this.slot];
+    const def = WEAPONS[this.slot];
+    let dip = 0;
+    if (this.reloading)
+      dip = Math.sin((1 - this.reloadT / def.reloadTime) * Math.PI);
+    vm.group.position.set(
+      0.34 + Math.cos(this.walkT * 0.5) * 0.012 * bobAmp,
+      -0.32 + Math.sin(this.walkT) * 0.016 * bobAmp - dip * 0.2,
+      -0.55 + this.recoil * 0.1
+    );
+    vm.group.rotation.x = this.recoil * 0.16 + dip * 0.95;
+
+    /* ---- enemies, projectiles, pickups ---- */
+    this.updateEnemies(dt);
+
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      if (p.kind === "mortar") p.vel.y -= 15 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+      p.mesh.rotation.x += dt * 9;
+      let boom = p.life <= 0;
+      if (!boom && p.pos.y <= 0.25) boom = true;
+      if (!boom && hitsObstacle(p.pos.x, p.pos.z, this.world.obstacles)) boom = true;
+      if (!boom && p.kind === "plasma") {
+        if (p.pos.distanceTo(this.yaw.position) < 1.0) {
+          this.damagePlayer(p.dmg);
+          boom = true;
+        }
+      }
+      if (!boom && p.kind === "mortar") {
+        for (const e of this.enemies) {
+          if (!e.spawned || e.dead) continue;
+          tmpV1.copy(e.group.position);
+          tmpV1.y += this.kind_height(e.kind) * 0.5;
+          if (p.pos.distanceTo(tmpV1) < e.radius + 0.45) {
+            boom = true;
+            break;
+          }
+        }
+      }
+      if (boom) {
+        this.projectiles.splice(i, 1);
+        this.explode(p);
+      }
+    }
+
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i];
+      pk.t += dt;
+      pk.group.rotation.y += dt * 2.2;
+      pk.group.position.y = 0.8 + Math.sin(pk.t * 2.4) * 0.15;
+      const s = 1 + Math.sin(pk.t * 4) * 0.15;
+      pk.ring.scale.setScalar(s);
+      if (pk.group.position.distanceTo(this.yaw.position) < 1.6) {
+        this.pickups.splice(i, 1);
+        this.scene.remove(pk.group);
+        if (pk.kind === "health") {
+          this.hp = Math.min(100, this.hp + 35);
+          this.hooks.onToast("+35 VITALS — CIDER AND BANDAGES");
+          this.sfx.pickupHealth();
+        } else {
+          for (let wI = 0; wI < WEAPONS.length; wI++)
+            this.ammoArr[wI].reserve += WEAPONS[wI].reservePerKeg;
+          this.hooks.onToast("POWDER RESTOCKED — ALL ARMS");
+          this.sfx.pickupPowder();
+        }
+        this.pushHud();
+      }
+    }
+
+    /* ---- waves ---- */
+    if (this.intermission) {
+      this.interT -= dt;
+      if (this.interT <= 0) this.beginWave(this.wave + 1);
+    } else {
+      if (this.spawnQueue > 0) {
+        this.spawnT -= dt;
+        if (this.spawnT <= 0 && this.enemies.length < 22) {
+          this.spawnOne();
+          this.spawnT = this.spawnInterval;
+        }
+      } else if (this.enemies.length === 0) {
+        this.waveCleared();
+      }
+    }
+
+    /* ---- shake & hud ---- */
+    if (this.shake > 0.003) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.16;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.12;
+      this.shake *= Math.exp(-5.5 * dt);
+    }
+    this.hudT += dt;
+    if (this.hudT >= 0.1) {
+      this.hudT = 0;
+      this.pushHud();
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    const api: EnemyApi = {
+      playerPos: this.yaw.position,
+      time: this.time,
+      obstacles: this.world.obstacles,
+      damagePlayer: (d) => this.damagePlayer(d),
+      spit: (from, dir) => this.spawnPlasma(from, dir),
+      screenShake: (a) => {
+        this.shake = Math.min(1.3, this.shake + a);
+      },
+    };
+    for (const e of [...this.enemies]) e.update(dt, api);
+    /* separation */
+    for (let i = 0; i < this.enemies.length; i++) {
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const a = this.enemies[i].group.position;
+        const b = this.enemies[j].group.position;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const d = Math.hypot(dx, dz);
+        const min = this.enemies[i].radius + this.enemies[j].radius;
+        if (d < min && d > 0.001) {
+          const push = (min - d) * 0.5;
+          const nx = dx / d;
+          const nz = dz / d;
+          a.x -= nx * push;
+          a.z -= nz * push;
+          b.x += nx * push;
+          b.z += nz * push;
+        }
+      }
+    }
+  }
+
+  private resize(): void {
+    const aspect = Math.max(0.5, window.innerWidth / Math.max(1, window.innerHeight));
+    const ih = 360;
+    const iw = Math.min(780, Math.round(ih * aspect));
+    this.renderer.setSize(iw, ih, false);
+    this.camera.aspect = iw / ih;
+    this.camera.updateProjectionMatrix();
+    snapUniform.value.set(iw * 0.55, ih * 0.55);
+  }
+
+  private pushHud(): void {
+    const def = WEAPONS[this.slot];
+    const a = this.ammoArr[this.slot];
+    this.hooks.onHud({
+      hp: Math.ceil(this.hp),
+      maxHp: 100,
+      slot: this.slot,
+      weaponName: def.name,
+      ammo: a.ammo,
+      magSize: def.mag,
+      reserve: a.reserve,
+      reloading: this.reloading,
+      unlocked: [...this.unlocked],
+      wave: this.wave,
+      remaining: this.spawnQueue + this.enemies.length,
+      score: this.score,
+      kills: this.kills,
+      intermission: this.intermission,
+    });
+  }
+}
