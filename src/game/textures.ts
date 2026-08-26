@@ -550,15 +550,18 @@ export const TEX = {
 
   /* ---------- backdrop ---------- */
   skyGradient: makeTex(32, (ctx, s) => {
+    /* top half = dome above the horizon. Bottom half = below the horizon,
+       matched to the scene fog color so the ground plane, ground mist and
+       forest wall all melt into it — no bright band under the treeline. */
     const g = ctx.createLinearGradient(0, 0, 0, s * 0.5);
     g.addColorStop(0, "#020911");
     g.addColorStop(0.38, "#07222c");
     g.addColorStop(0.7, "#0e3a33");
-    g.addColorStop(0.9, "#2c5238");
-    g.addColorStop(1, "#57684a");
+    g.addColorStop(0.9, "#1d4531");
+    g.addColorStop(1, "#122b1c");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, s, s * 0.5 + 1);
-    ctx.fillStyle = "#57684a";
+    ctx.fillStyle = "#08140d";
     ctx.fillRect(0, s * 0.5, s, s * 0.5);
   }, false),
 
@@ -704,10 +707,12 @@ export const TEX = {
     ctx.fillStyle = fade;
     ctx.fillRect(0, 0, w, h * 0.55);
     ctx.globalCompositeOperation = "source-over";
-    /* ground mist blending the base into the fog color */
-    const mist = ctx.createLinearGradient(0, h * 0.8, 0, h);
+    /* ground mist blending the base into the fog color — fully opaque at the
+       very bottom so the band fuses with the terrain instead of floating */
+    const mist = ctx.createLinearGradient(0, h * 0.78, 0, h);
     mist.addColorStop(0, "rgba(8,20,13,0)");
-    mist.addColorStop(1, "rgba(8,20,13,0.92)");
+    mist.addColorStop(0.6, "rgba(8,20,13,0.85)");
+    mist.addColorStop(1, "rgba(8,20,13,1)");
     ctx.fillStyle = mist;
     ctx.fillRect(0, h * 0.8, w, h * 0.2);
     /* faint haze band between far and mid for depth */

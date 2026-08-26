@@ -258,7 +258,8 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
         depthWrite: false,
       })
     );
-    wall.position.y = 32;
+    /* sunk below terrain so the treeline melts into the ground, not floats above it */
+    wall.position.y = 10;
     scene.add(wall);
   }
 
