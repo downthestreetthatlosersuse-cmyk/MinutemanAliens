@@ -243,6 +243,25 @@ export function buildWorld(scene: THREE.Scene): WorldRefs {
     scene.add(hill);
   }
 
+  /* ---------- painted far-forest panorama cylinder ---------- */
+  {
+    const wallTex = TEX.forestWall.clone();
+    wallTex.needsUpdate = true;
+    wallTex.repeat.x = 3;
+    const wall = new THREE.Mesh(
+      new THREE.CylinderGeometry(230, 230, 78, 48, 1, true),
+      new THREE.MeshBasicMaterial({
+        map: wallTex,
+        transparent: true,
+        side: THREE.BackSide,
+        fog: false,
+        depthWrite: false,
+      })
+    );
+    wall.position.y = 31;
+    scene.add(wall);
+  }
+
   /* ---------- burning farmhouse (out of reach) ---------- */
   const smokeSpots: THREE.Vector3[] = [];
   const torchLights: THREE.PointLight[] = [];
