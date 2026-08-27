@@ -96,10 +96,6 @@ export class SFX {
     this.noise(0.6, 2600, 350, 0.3, "highpass");
     this.noise(0.35, 700, 180, 0.22);
   }
-  mortarFire(): void {
-    this.tone("sine", 95, 30, 0.4, 0.9);
-    this.noise(0.25, 500, 90, 0.6);
-  }
   explosion(): void {
     this.noise(0.8, 800, 55, 1.2);
     this.tone("sine", 120, 24, 0.65, 1.0);

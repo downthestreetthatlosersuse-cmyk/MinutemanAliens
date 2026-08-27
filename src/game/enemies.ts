@@ -78,39 +78,39 @@ export class Enemy {
     this.group = new THREE.Group();
     this.group.position.copy(pos);
 
-    const hpMul = 1 + (wave - 1) * 0.13;
-    const dmgMul = 1 + (wave - 1) * 0.06;
+    const hpMul = 1 + (wave - 1) * 0.16;
+    const dmgMul = 1 + (wave - 1) * 0.08;
 
     if (kind === "ravager") {
       this.radius = 0.75;
-      this.hp = this.maxHp = 45 * hpMul;
-      this.speed = 6.6 + Math.min(2.6, (wave - 1) * 0.2);
-      this.dmg = 8 * dmgMul;
+      this.hp = this.maxHp = 48 * hpMul;
+      this.speed = 7.3 + Math.min(3.2, (wave - 1) * 0.24);
+      this.dmg = 10 * dmgMul;
       this.score = 100;
-      this.attackRange = 1.8;
-      this.attackDelay = 0.85;
+      this.attackRange = 1.9;
+      this.attackDelay = 0.7;
       this.ranged = false;
       this.baseY = 0.55;
       this.buildRavager();
     } else if (kind === "spitter") {
       this.radius = 0.85;
-      this.hp = this.maxHp = 78 * hpMul;
-      this.speed = 4.7 + Math.min(2, (wave - 1) * 0.15);
-      this.dmg = 9 * dmgMul;
+      this.hp = this.maxHp = 84 * hpMul;
+      this.speed = 5.2 + Math.min(2.4, (wave - 1) * 0.18);
+      this.dmg = 11 * dmgMul;
       this.score = 150;
-      this.attackRange = 34;
-      this.attackDelay = 2.1;
+      this.attackRange = 40;
+      this.attackDelay = 1.75;
       this.ranged = true;
       this.baseY = 1.05;
       this.buildSpitter();
     } else {
       this.radius = 1.5;
-      this.hp = this.maxHp = 265 * hpMul;
-      this.speed = 3.2 + Math.min(1.4, (wave - 1) * 0.12);
-      this.dmg = 22 * dmgMul;
+      this.hp = this.maxHp = 300 * hpMul;
+      this.speed = 3.5 + Math.min(1.7, (wave - 1) * 0.14);
+      this.dmg = 26 * dmgMul;
       this.score = 300;
-      this.attackRange = 2.9;
-      this.attackDelay = 1.5;
+      this.attackRange = 3.1;
+      this.attackDelay = 1.35;
       this.ranged = false;
       this.baseY = 0;
       this.buildGoliath();
@@ -497,14 +497,14 @@ export class Enemy {
         dist > 2
       ) {
         this.told = true;
-        this.tellT = 0.42;
+        this.tellT = 0.36;
         api.sfxCue("warn");
       }
       if (this.told) {
         this.tellT -= dt;
       } else {
         this.strafeT += dt;
-        if (this.strafeT > 2.4) {
+        if (this.strafeT > 1.7) {
           this.strafeT = 0;
           this.strafeDir *= -1;
         }
@@ -549,8 +549,16 @@ export class Enemy {
     }
 
     const wob = 0.85 + 0.15 * Math.sin(api.time * 3 + this.phase);
-    p.x += mx * this.speed * wob * dt;
-    p.z += mz * this.speed * wob * dt;
+    /* wounded ravagers frenzy; goliaths stomp harder when hurt */
+    const hurt = this.hp / this.maxHp;
+    const enr =
+      this.kind === "ravager" && hurt < 0.35
+        ? 1.35
+        : this.kind === "goliath" && hurt < 0.4
+          ? 1.18
+          : 1;
+    p.x += mx * this.speed * wob * enr * dt;
+    p.z += mz * this.speed * wob * enr * dt;
     const resolved = collideCircle(p.x, p.z, this.radius, api.obstacles);
     p.x = THREE.MathUtils.clamp(resolved.x, -94, 94);
     p.z = THREE.MathUtils.clamp(resolved.z, -94, 94);
@@ -580,12 +588,12 @@ export class Enemy {
           api.damagePlayer(this.dmg * 1.15);
           api.screenShake(0.85);
           this.chargeState = 0;
-          this.chargeCd = 6.5;
+          this.chargeCd = 5.2;
           this.lunge = 1;
           this.atkT = this.attackDelay;
         } else if (this.chargeT <= 0) {
           this.chargeState = 0;
-          this.chargeCd = 5 + Math.random() * 2.5;
+          this.chargeCd = 4 + Math.random() * 2;
         }
       } else if (this.spawned && this.atkT <= 0 && dist < this.attackRange) {
         this.atkT = this.attackDelay;
@@ -616,6 +624,12 @@ export class Enemy {
 
     if (this.kind === "ravager") {
       p.y = this.baseY + Math.abs(Math.sin(this.phase * 2.2)) * 0.16;
+      /* frenzy glow when wounded */
+      const frenz = this.hp < this.maxHp * 0.35;
+      for (const m of this.glowMats)
+        m.emissiveIntensity = frenz
+          ? 1.8 + Math.sin(api.time * 14) * 0.6
+          : m.emissiveIntensity;
       this.group.rotation.x = Math.min(0.5, this.speed * 0.03) * (this.moveAmt > 0 ? 1 : 0.3);
       const sw = this.moveAmt > 0 ? 1 : 0.25;
       for (let i = 0; i < this.legsL.length; i++) {
@@ -626,7 +640,7 @@ export class Enemy {
       if (this.jawL) this.jawL.rotation.z = jaw;
       if (this.jawR) this.jawR.rotation.z = -jaw;
     } else if (this.kind === "spitter") {
-      const charge = this.told ? 1 - Math.max(0, this.tellT) / 0.42 : 0;
+      const charge = this.told ? 1 - Math.max(0, this.tellT) / 0.36 : 0;
       p.y = this.baseY + Math.sin(api.time * 2.2 + this.phase) * 0.28;
       this.group.rotation.z = Math.sin(api.time * 1.7 + this.phase) * 0.1;
       this.group.rotation.x = -charge * 0.38;

@@ -438,7 +438,7 @@ export default function App() {
             <div className="flex items-end justify-between text-[10px] font-semibold tracking-[0.25em] text-parch/40">
               <div>480i INTERLACED BROADCAST — PS2-COMPATIBLE SIGNAL</div>
               <div className="hidden md:block">
-                ENHANCED ORDNANCE: TUBE-FED MUSKETRY &amp; POCKET MORTARS
+                ENHANCED ORDNANCE: TUBE-FED MUSKETRY &amp; ROCKET-TUBES
               </div>
             </div>
           </div>

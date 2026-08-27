@@ -51,9 +51,12 @@ interface Projectile {
   mesh: THREE.Mesh;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
-  kind: "mortar" | "plasma";
+  kind: "rocket" | "plasma";
   life: number;
   dmg: number;
+  swirlAxis: THREE.Vector3;
+  swirlRate: number;
+  trailT: number;
 }
 
 interface Pickup {
@@ -74,6 +77,7 @@ const WAVE_SUBS = [
 const tmpV1 = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpV3 = new THREE.Vector3();
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 export class Game {
   private canvas: HTMLCanvasElement;
@@ -489,7 +493,7 @@ export class Game {
     this.muzzleLight.intensity = 50;
     if (def.id === "musket") this.sfx.musket();
     else if (def.id === "repeater") this.sfx.repeater();
-    else this.sfx.mortarFire();
+    else this.sfx.rocketFire();
 
     /* smoke puff at the muzzle */
     vm.muzzle.getWorldPosition(tmpV1);
@@ -524,7 +528,7 @@ export class Game {
     }
 
     if (def.projectile) {
-      this.spawnMortar(def);
+      this.spawnRocket(def);
     } else {
       this.hitscan(def);
     }
@@ -658,29 +662,63 @@ export class Game {
     this.tracers.push({ mesh, t: 0 });
   }
 
-  private spawnMortar(def: WeaponDef): void {
+  private spawnRocket(def: WeaponDef): void {
     const vm = this.viewmodels[this.slot];
     vm.muzzle.getWorldPosition(tmpV1);
     this.camera.getWorldDirection(tmpV2);
+    /* rocket built along +Y, oriented to flight dir each frame */
     const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 6, 5),
-      makeMat(0x3a352c, { map: TEX.steel })
+      new THREE.CylinderGeometry(0.055, 0.06, 0.34, 6),
+      makeMat(0x3a3f44, { map: TEX.steel })
     );
-    const fuse = new THREE.Mesh(
-      new THREE.SphereGeometry(0.08, 5, 4),
-      makeBasic(0xffc26a, { fog: false })
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.055, 0.2, 6),
+      makeMat(0x8a2f22, { map: TEX.steel })
     );
-    fuse.position.y = 0.17;
-    mesh.add(fuse);
+    nose.position.y = 0.27;
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.062, 0.062, 0.05, 6),
+      makeMat(0xc9a24b, { map: TEX.brassMetal })
+    );
+    band.position.y = 0.05;
+    const glowRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.066, 0.066, 0.03, 6),
+      makeBasic(0x58e83c, {
+        fog: false,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    glowRing.position.y = -0.08;
+    for (let i = 0; i < 4; i++) {
+      const fin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.13, 0.012, 0.1),
+        makeMat(0xc9a24b, { map: TEX.brassMetal })
+      );
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      fin.position.set(Math.cos(a) * 0.08, -0.16, Math.sin(a) * 0.08);
+      fin.rotation.y = -a;
+      mesh.add(fin);
+    }
+    mesh.add(nose, band, glowRing);
     mesh.position.copy(tmpV1);
     this.scene.add(mesh);
+    /* swirl axis: perpendicular to the flight direction */
+    const axis = new THREE.Vector3(tmpV2.z, 0, -tmpV2.x);
+    if (axis.lengthSq() < 1e-4) axis.set(0, 1, 0);
+    axis.normalize();
     this.projectiles.push({
       mesh,
       pos: tmpV1.clone(),
-      vel: tmpV2.clone().multiplyScalar(27),
-      kind: "mortar",
+      vel: tmpV2.clone().multiplyScalar(34),
+      kind: "rocket",
       life: 4,
       dmg: def.damage,
+      swirlAxis: axis,
+      swirlRate: 1.15,
+      trailT: 0,
     });
   }
 
@@ -710,10 +748,13 @@ export class Game {
     this.projectiles.push({
       mesh,
       pos: from.clone(),
-      vel: aim.multiplyScalar(16.5),
+      vel: aim.multiplyScalar(18.5),
       kind: "plasma",
       life: 5,
-      dmg: 9 + this.wave * 0.8,
+      dmg: 10 + this.wave * 0.9,
+      swirlAxis: tmpV1.set(0, 1, 0).clone(),
+      swirlRate: 0,
+      trailT: 0,
     });
     this.sfx.spit();
     this.particles.burst(from, {
@@ -729,21 +770,21 @@ export class Game {
 
   private explode(p: Projectile): void {
     this.scene.remove(p.mesh);
-    if (p.kind === "mortar") {
+    if (p.kind === "rocket") {
       this.sfx.explosion();
       this.explosionLight.position.copy(p.pos);
-      this.explosionLight.intensity = 110;
-      this.shake = Math.min(1.3, this.shake + 0.75);
+      this.explosionLight.intensity = 120;
+      this.shake = Math.min(1.3, this.shake + 0.8);
       this.particles.burst(p.pos, {
-        count: 26,
-        colors: [0xffa050, 0xffd27a, 0x5a5148, 0xff6a30],
-        speed: 11,
+        count: 30,
+        colors: [0xffa050, 0xffd27a, 0x5a5148, 0xff6a30, 0x9dff5a],
+        speed: 12,
         size: 0.2,
         life: 0.8,
         grav: 10,
         up: 0.7,
       });
-      const R = 5.6;
+      const R = 5.9;
       for (const e of [...this.enemies]) {
         if (!e.spawned || e.dead) continue;
         const d = e.group.position.distanceTo(p.pos);
@@ -805,8 +846,8 @@ export class Game {
     const dropAt = e.group.position.clone();
     dropAt.y = 0;
     const roll = Math.random();
-    if (roll < 0.15) this.spawnPickup("health", dropAt);
-    else if (roll < 0.36) this.spawnPickup("powder", dropAt);
+    if (roll < 0.17) this.spawnPickup("health", dropAt);
+    else if (roll < 0.39) this.spawnPickup("powder", dropAt);
     this.pushHud();
   }
 
@@ -886,7 +927,7 @@ export class Game {
   private beginWave(n: number): void {
     this.wave = n;
     this.intermission = false;
-    this.spawnQueue = Math.min(48, 6 + n * 4);
+    this.spawnQueue = Math.min(52, 7 + n * 4);
     this.hooks.onBanner(`WAVE ${n}`, WAVE_SUBS[(n - 1) % WAVE_SUBS.length]);
     this.sfx.horn();
     for (let i = 0; i < WEAPONS.length; i++) {
@@ -904,7 +945,7 @@ export class Game {
     this.score += bonus;
     this.hp = Math.min(100, this.hp + 15);
     this.intermission = true;
-    this.interT = 4;
+    this.interT = 3.2;
     this.hooks.onBanner("WAVE CLEARED", `+${bonus} SUPPLY BONUS — VITALS PATCHED`);
     this.sfx.unlock();
     this.pushHud();
@@ -1295,10 +1336,36 @@ export class Game {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
-      if (p.kind === "mortar") p.vel.y -= 15 * dt;
+      if (p.kind === "rocket") {
+        /* slight corkscrew drift + spin + exhaust trail */
+        p.vel.applyAxisAngle(p.swirlAxis, p.swirlRate * dt);
+        p.mesh.rotateY(dt * 22);
+        p.trailT -= dt;
+        if (p.trailT <= 0) {
+          p.trailT = 0.028;
+          tmpV3.copy(p.pos).addScaledVector(tmpV2.copy(p.vel).normalize(), -0.35);
+          this.particles.burst(tmpV3, {
+            count: 1,
+            colors: [0x9aa5a0, 0x58e83c, 0xffa050],
+            speed: 0.9,
+            size: 0.09,
+            life: 0.38,
+            grav: -1.2,
+            up: 0.1,
+            drag: 2.2,
+          });
+        }
+      }
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
-      p.mesh.rotation.x += dt * 9;
+      if (p.kind === "rocket") {
+        p.mesh.quaternion.setFromUnitVectors(
+          UP_AXIS,
+          tmpV1.copy(p.vel).normalize()
+        );
+      } else {
+        p.mesh.rotation.x += dt * 9;
+      }
       let boom = p.life <= 0;
       if (!boom && p.pos.y <= 0.25) boom = true;
       if (!boom && hitsObstacle(p.pos.x, p.pos.z, this.world.obstacles)) boom = true;
@@ -1308,7 +1375,7 @@ export class Game {
           boom = true;
         }
       }
-      if (!boom && p.kind === "mortar") {
+      if (!boom && p.kind === "rocket") {
         for (const e of this.enemies) {
           if (!e.spawned || e.dead) continue;
           tmpV1.copy(e.group.position);
