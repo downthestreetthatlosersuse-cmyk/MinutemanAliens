@@ -90,6 +90,12 @@ export class SFX {
     this.noise(0.11, 1600, 420, 0.55);
     this.tone("square", 240, 170, 0.05, 0.18);
   }
+  rocketFire(): void {
+    this.tone("square", 62, 34, 0.24, 0.5);
+    this.tone("sawtooth", 140, 460, 0.55, 0.2);
+    this.noise(0.6, 2600, 350, 0.3, "highpass");
+    this.noise(0.35, 700, 180, 0.22);
+  }
   mortarFire(): void {
     this.tone("sine", 95, 30, 0.4, 0.9);
     this.noise(0.25, 500, 90, 0.6);

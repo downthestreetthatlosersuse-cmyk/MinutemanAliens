@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { makeMat } from "./psx";
 import { TEX } from "./textures";
 
-export type WeaponId = "musket" | "repeater" | "mortar";
+export type WeaponId = "musket" | "repeater" | "rocket";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -53,8 +53,8 @@ export const WEAPONS: WeaponDef[] = [
     reservePerKeg: 64,
   },
   {
-    id: "mortar",
-    name: "CONTINENTAL HAND-MORTAR",
+    id: "rocket",
+    name: "RED GLARE ROCKET-TUBE",
     damage: 115,
     fireDelay: 0.95,
     auto: false,
@@ -188,26 +188,60 @@ export function buildViewmodel(id: WeaponId): Viewmodel {
     box(0.016, 0.04, 0.02, 0, 0.1, -0.62, steel);
     muzzle.position.set(0, 0.05, -0.74);
   } else {
-    /* mortar tube with reinforcing rings */
-    cyl(0.09, 0.105, 0.52, 0, 0.1, -0.24, steel, Math.PI / 2 - 0.38, 10);
-    cyl(0.115, 0.115, 0.07, 0, 0.22, -0.29, brass, Math.PI / 2 - 0.38, 10);
-    cyl(0.1, 0.1, 0.06, 0, 0.02, -0.18, steelDark, Math.PI / 2 - 0.38, 10);
-    cyl(0.125, 0.105, 0.09, 0, 0.33, -0.35, brass, Math.PI / 2 - 0.38, 10); /* bell mouth */
-    /* wooden carriage base + iron brackets */
-    box(0.18, 0.11, 0.44, 0, -0.06, 0.06, wood);
-    box(0.2, 0.03, 0.1, 0, -0.12, 0.06, steelDark);
-    box(0.02, 0.14, 0.03, 0.09, -0.02, -0.1, steelDark, 0.35);
-    box(0.02, 0.14, 0.03, -0.09, -0.02, -0.1, steelDark, 0.35);
-    /* carry handle + powder keg on a strap */
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 5, 8, Math.PI), brass);
-    handle.position.set(0, 0.0, 0.22);
-    handle.rotation.y = Math.PI / 2;
-    group.add(handle);
-    cyl(0.05, 0.05, 0.1, 0.11, -0.09, 0.2, woodDark, 0, 7);
-    cyl(0.052, 0.052, 0.02, 0.11, -0.09, 0.2, hideM, 0, 7);
-    /* rear sight */
-    box(0.06, 0.035, 0.02, 0, 0.12, -0.02, brass);
-    muzzle.position.set(0, 0.38, -0.39);
+    /* ---- RED GLARE ROCKET-TUBE: civil-war bazooka + alien propellant ---- */
+    /* launcher tube on the shoulder */
+    cyl(0.058, 0.058, 1.06, 0, 0.07, -0.26, steel, Math.PI / 2 - 0.055, 10);
+    /* rear venturi bell */
+    cyl(0.085, 0.062, 0.16, 0, 0.045, 0.28, steelDark, Math.PI / 2 - 0.055, 10);
+    cyl(0.09, 0.09, 0.03, 0, 0.036, 0.36, brass, Math.PI / 2 - 0.055, 10);
+    /* brass reinforcement rings */
+    cyl(0.063, 0.063, 0.05, 0, 0.078, -0.05, brass, Math.PI / 2 - 0.055, 10);
+    cyl(0.063, 0.063, 0.05, 0, 0.062, -0.42, brass, Math.PI / 2 - 0.055, 10);
+    /* alien glow bands + exhaust vents */
+    const glowM = makeMat(0x58e83c, { emissive: 0x58e83c, emissiveIntensity: 1.3 });
+    cyl(0.061, 0.061, 0.028, 0, 0.074, -0.14, glowM, Math.PI / 2 - 0.055, 10);
+    cyl(0.061, 0.061, 0.028, 0, 0.066, -0.32, glowM, Math.PI / 2 - 0.055, 10);
+    box(0.012, 0.02, 0.05, 0.062, 0.07, -0.22, glowM);
+    box(0.012, 0.02, 0.05, -0.062, 0.07, -0.22, glowM);
+    /* front sight ring + post */
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.01, 5, 10), brass);
+    ring.position.set(0, 0.105, -0.72);
+    group.add(ring);
+    box(0.012, 0.05, 0.012, 0, 0.175, -0.72, steel);
+    /* rear iron sight */
+    box(0.05, 0.04, 0.016, 0, 0.145, 0.16, steelDark);
+    box(0.012, 0.03, 0.016, 0, 0.165, 0.16, steel);
+    /* walnut shoulder rest + pistol grip */
+    box(0.09, 0.12, 0.3, 0, -0.045, 0.16, wood, 0.05);
+    box(0.085, 0.16, 0.09, 0, -0.13, 0.26, woodDark, -0.35);
+    box(0.075, 0.03, 0.22, 0, 0.005, 0.12, hideM, 0.05); /* leather cheek pad */
+    /* trigger housing + guard */
+    box(0.055, 0.06, 0.1, 0, -0.05, 0.02, steelDark);
+    const guard = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.011, 5, 8, Math.PI), brass);
+    guard.position.set(0, -0.115, 0.02);
+    guard.rotation.y = Math.PI / 2;
+    guard.rotation.z = Math.PI;
+    group.add(guard);
+    /* loaded rocket: warhead cone + fins proud of the muzzle */
+    const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.2, 6), makeMat(0x8a2f22, { map: TEX.steel }));
+    warhead.rotation.x = -Math.PI / 2;
+    warhead.position.set(0, 0.115, -0.86);
+    group.add(warhead);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.16, 6), makeMat(0x3a3f44, { map: TEX.steel }));
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, 0.112, -0.73);
+    group.add(shaft);
+    for (let i = 0; i < 4; i++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.008, 0.09), brass);
+      const fa = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      fin.position.set(Math.cos(fa) * 0.05, 0.112 + Math.sin(fa) * 0.05, -0.66);
+      fin.rotation.z = fa;
+      group.add(fin);
+    }
+    /* ignition cable to a brass spark-box */
+    cyl(0.008, 0.008, 0.2, 0.055, 0.0, -0.3, steelDark, Math.PI / 2 - 0.9, 5);
+    box(0.04, 0.05, 0.04, 0.085, -0.06, -0.2, brass);
+    muzzle.position.set(0, 0.11, -0.95);
   }
 
   group.add(muzzle);
